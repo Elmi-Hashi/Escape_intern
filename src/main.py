@@ -205,13 +205,18 @@ def default_state():
         "room": "cell",
         "inventory": [],
         "solved": [],
-        "flags": {
+       "flags": {
             "found_note": False,
             "found_key": False,
             "door_unlocked": False,
+            "hint_level": 0,
             "escaped": False,
-            "hint_level": 0
+            "saw_symbol_pattern": False,
+            "cabinet_opened": False,
+            "grate_open": False,
+            "wall_riddle_solved": False,
         },
+
         "turn": 0
     }
 
@@ -368,10 +373,16 @@ def main():
             state = apply_patch(state, patch)
 
             award_item = judge.get("award_item")
+
+            # Normalize common "no item" outputs from LLM
+            if award_item in (None, "", "null", "None", "NULL"):
+                award_item = None
+
             if award_item:
                 item_patch = award_item_to_state(state, award_item)
                 validate_patch(item_patch)
                 state = apply_patch(state, item_patch)
+
 
         except Exception as e:
             print("\n[Judge state update rejected:", e, "]")
