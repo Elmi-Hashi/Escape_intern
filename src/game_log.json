@@ -1,0 +1,391 @@
+{
+  "meta": {
+    "created_at": "2026-01-27T11:25:07.413270"
+  },
+  "turns": [
+    {
+      "turn": 1,
+      "player_input": "check the door",
+      "judge": {
+        "verdict": "incorrect",
+        "gm_result_text": "The lock won\u2019t budge.",
+        "state_update": {},
+        "award_item": null,
+        "reason_private": "The player action does not progress the puzzle as they do not have the rusty key."
+      },
+      "narrator": {
+        "narration": "You approach the heavy iron door, its surface cold and unyielding. The lock glints in the dim light, but despite your efforts to turn it, it remains stubbornly closed. A sense of frustration washes over you as you step back, realizing that perhaps there might be something nearby that could aid you in your escape.",
+        "options": [
+          "Inspect the loose brick more closely",
+          "Examine the note on the desk",
+          "Search for a key or something useful in the cell",
+          "Look for any markings on the door"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": false,
+          "door_unlocked": false,
+          "hint_level": 0
+        },
+        "turn": 1
+      }
+    },
+    {
+      "turn": 1,
+      "player_input": "try opening the door",
+      "judge": {
+        "verdict": "incorrect",
+        "gm_result_text": "The lock won\u2019t budge.",
+        "state_update": {},
+        "award_item": null,
+        "reason_private": "The player does not have the rusty key in their inventory to unlock the door."
+      },
+      "narrator": {
+        "narration": "You grasp the heavy iron door handle and give it a firm pull, but the lock remains stubbornly secure. The door won't budge, and you sense that there must be a key hidden within reach. The loose brick in the wall catches your eye, almost teasing you to investigate further. The faint flicker of the torchlight casts shadows around the cell, heightening the tension of your situation.",
+        "options": [
+          "Examine the loose brick more closely",
+          "Search the desk for anything useful",
+          "Inspect the bed for hidden items",
+          "Review the note on the desk"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": false,
+          "door_unlocked": false,
+          "hint_level": 0
+        },
+        "turn": 1
+      }
+    },
+    {
+      "turn": 2,
+      "player_input": "check the bed",
+      "judge": {
+        "verdict": "incorrect",
+        "gm_result_text": "You find nothing of interest under the bed.",
+        "state_update": {},
+        "award_item": null,
+        "reason_private": "Checking the bed does not progress any puzzles or reveal any items."
+      },
+      "narrator": {
+        "narration": "You kneel beside the bed and peek underneath, but all you find is dust and a few stray cobwebs. It seems this place is devoid of any hidden treasures. The stone walls around you feel cold and uninviting, and the air is thick with the scent of dampness. You remember the locked door and the loose brick that seems out of place.",
+        "options": [
+          "examine the loose brick",
+          "check the desk",
+          "inspect the locked door",
+          "look around the cell for more clues"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": false,
+          "door_unlocked": false,
+          "hint_level": 0
+        },
+        "turn": 2
+      }
+    },
+    {
+      "turn": 3,
+      "player_input": "interact with the desk",
+      "judge": {
+        "verdict": "incorrect",
+        "gm_result_text": "You search the desk, but find nothing of interest.",
+        "state_update": {},
+        "award_item": null,
+        "reason_private": "Interacting with the desk does not progress any puzzles or reveal items."
+      },
+      "narrator": {
+        "narration": "You approach the desk, running your fingers across its surface, hoping to uncover something useful. However, despite your thorough search, you find nothing of interest; just dust and the faint scent of aged wood. The atmosphere in the small stone cell feels even heavier now, as if the walls are closing in on you. Perhaps there are other places to explore or items to examine that may lead you to a way out.",
+        "options": [
+          "examine the bed",
+          "check the loose brick",
+          "inspect the locked door",
+          "look at the note"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": false,
+          "door_unlocked": false,
+          "hint_level": 0
+        },
+        "turn": 3
+      }
+    },
+    {
+      "turn": 4,
+      "player_input": "check the brick",
+      "judge": {
+        "verdict": "correct",
+        "gm_result_text": "You pull the loose brick and behind it, you find a rusty key.",
+        "state_update": {
+          "inventory": [
+            "rusty_key"
+          ],
+          "flags": {
+            "found_key": true
+          }
+        },
+        "award_item": "rusty_key",
+        "reason_private": "The player successfully checked the loose brick and revealed the rusty key."
+      },
+      "narrator": {
+        "narration": "As you pry the loose brick from the wall, it gives way with a slight resistance. Behind it, nestled in the dusty crevice, is a rusty key. Its surface is pitted and worn, but it might be just what you need to unlock the heavy iron door. You feel a surge of hope as you grasp the key tightly in your hand.",
+        "options": [
+          "use the rusty key on the door",
+          "examine the note",
+          "check the bed",
+          "inspect the desk"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [
+          "rusty_key"
+        ],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": true,
+          "door_unlocked": false,
+          "hint_level": 0
+        },
+        "turn": 4
+      }
+    },
+    {
+      "turn": 5,
+      "player_input": "use the key on the door",
+      "judge": {
+        "verdict": "correct",
+        "gm_result_text": "The rusty key grinds in the lock\u2026 *click*.",
+        "state_update": {
+          "flags": {
+            "door_unlocked": true
+          }
+        },
+        "award_item": null,
+        "reason_private": "The player successfully used the rusty key on the door, unlocking it."
+      },
+      "narrator": {
+        "narration": "With a satisfying *click*, the rusty key turns in the lock, and the heavy iron door creaks open. Beyond the door lies a dimly lit hallway, its torchlight flickering and casting shadows on the stone walls. The air is cooler here, and a sense of freedom fills you as you step into this new space. You can hear the faint sound of dripping water echoing from somewhere deeper within the hall.",
+        "options": [
+          "explore the hallway",
+          "check the locked cabinet",
+          "inspect the cracked painting",
+          "look at the metal grate"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [
+          "rusty_key"
+        ],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": true,
+          "door_unlocked": true,
+          "hint_level": 0
+        },
+        "turn": 5
+      }
+    },
+    {
+      "turn": 1,
+      "player_input": "use the key on the door",
+      "judge": {
+        "verdict": "incorrect",
+        "gm_result_text": "The lock won\u2019t budge.",
+        "state_update": {},
+        "award_item": "null",
+        "reason_private": "The player does not have the rusty key in their inventory, so they cannot unlock the door."
+      },
+      "narrator": {
+        "narration": "You insert the rusty key into the heavy iron lock and turn it with anticipation, but the lock remains stubbornly unyielding. It seems that this key is not the right one for this door. You feel a sense of frustration wash over you as the reality of your situation sinks in. Perhaps there is still something left to discover in your surroundings.",
+        "options": [
+          "examine the loose brick more closely",
+          "check the note on the desk",
+          "look around the room for anything else",
+          "try to force the door open",
+          "search for a hidden compartment in the desk"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": false,
+          "door_unlocked": false,
+          "hint_level": 0
+        },
+        "turn": 1
+      }
+    },
+    {
+      "turn": 1,
+      "player_input": "open door",
+      "judge": {
+        "verdict": "incorrect",
+        "gm_result_text": "The lock won\u2019t budge.",
+        "state_update": {},
+        "award_item": null,
+        "reason_private": "The player attempted to open the door without having the rusty key, which is required to unlock it."
+      },
+      "narrator": {
+        "narration": "You approach the heavy iron door, its surface cold and unyielding to your touch. You give the handle a firm pull, but the lock remains resolute; it won\u2019t budge. The atmosphere in the small stone cell seems to grow heavier, as if mocking your efforts. The loose brick nearby catches your eye, perhaps it holds the key to your escape after all.",
+        "options": [
+          "examine loose brick",
+          "check desk for items",
+          "look at the note",
+          "try to force the door again"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": false,
+          "door_unlocked": false,
+          "hint_level": 0
+        },
+        "turn": 1
+      }
+    },
+    {
+      "turn": 2,
+      "player_input": "search the desk",
+      "judge": {
+        "verdict": "incorrect",
+        "gm_result_text": "You search the desk but find nothing of interest.",
+        "state_update": {},
+        "award_item": null,
+        "reason_private": "Searching the desk does not progress any puzzles or reveal items."
+      },
+      "narrator": {
+        "narration": "You carefully rummage through the desk, hoping to uncover something useful. However, your search yields nothing of interest\u2014only dust and the faint scent of old wood. The room remains quiet, and the heavy iron door looms in front of you, still locked.",
+        "options": [
+          "examine the loose brick",
+          "check the bed for hidden items",
+          "inspect the locked door for clues",
+          "search for the note"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": false,
+          "door_unlocked": false,
+          "hint_level": 0
+        },
+        "turn": 2
+      }
+    },
+    {
+      "turn": 3,
+      "player_input": "move the brick",
+      "judge": {
+        "verdict": "correct",
+        "gm_result_text": "You pull the loose brick out, and behind it you find a rusty key.",
+        "state_update": {
+          "inventory": [
+            "rusty_key"
+          ],
+          "flags": {
+            "found_key": true
+          }
+        },
+        "award_item": "rusty_key",
+        "reason_private": "Player successfully reveals the rusty key by interacting with the loose brick."
+      },
+      "narrator": {
+        "narration": "With a firm grip, you pull the loose brick from the wall. It comes out easily, revealing a small cavity behind it. Inside lies a rusty key, its metal surface rough and aged, but it might just be what you need to escape the cell.",
+        "options": [
+          "examine the rusty key",
+          "use the rusty key on the door",
+          "check the note",
+          "inspect the bed",
+          "inspect the desk"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [
+          "rusty_key"
+        ],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": true,
+          "door_unlocked": false,
+          "hint_level": 0
+        },
+        "turn": 3
+      }
+    },
+    {
+      "turn": 4,
+      "player_input": "open door with key",
+      "judge": {
+        "verdict": "correct",
+        "gm_result_text": "The rusty key grinds in the lock\u2026 *click*.",
+        "state_update": {
+          "flags": {
+            "door_unlocked": true
+          }
+        },
+        "award_item": null,
+        "reason_private": "The player successfully used the rusty key to unlock the door."
+      },
+      "narrator": {
+        "narration": "With a satisfying *click*, the heavy iron door swings open, revealing a dimly lit hallway beyond. The flickering torchlight casts eerie shadows along the narrow corridor, hinting at secrets waiting to be uncovered. The air is cool and carries a faint scent of damp stone. You feel a rush of excitement as you step into this new space, ready to explore further.",
+        "options": [
+          "examine the locked cabinet",
+          "inspect the cracked painting",
+          "check the metal grate in the floor",
+          "return to the cell"
+        ]
+      },
+      "state": {
+        "room": "cell",
+        "inventory": [
+          "rusty_key"
+        ],
+        "solved": [],
+        "flags": {
+          "found_note": false,
+          "found_key": true,
+          "door_unlocked": true,
+          "hint_level": 0
+        },
+        "turn": 4
+      }
+    }
+  ]
+}
