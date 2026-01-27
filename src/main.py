@@ -15,26 +15,67 @@ GAME_VIEW = {
             "description": "A small stone cell. A bed, a desk, a locked door, and a loose brick.",
             "objects": ["bed", "desk", "door", "loose brick", "note"],
         },
-
-         "hallway": {
+        "hallway": {
             "description": "A narrow torchlit hallway. A locked cabinet, a cracked painting, and a metal grate in the floor.",
             "objects": ["cabinet", "painting", "grate", "torch sconce"],
         },
     },
+
     "puzzles": {
         "door_lock": {
             "description": "A heavy iron door with a simple lock.",
-            "hint_small": "Maybe there’s a key somewhere nearby.",
-            "hint_strong": "You haven’t thoroughly checked the loose brick.",
+            "hint_small": "Maybe there's a key somewhere nearby.",
+            "hint_strong": "You haven't thoroughly checked the loose brick.",
         },
         "loose_brick_cache": {
             "description": "A brick that looks slightly out of place.",
             "hint_small": "Try pulling or prying it.",
-            "hint_strong": "It’s loose enough to remove with your fingers.",
+            "hint_strong": "It's loose enough to remove with your fingers.",
         },
+
+        "hallway_entry": {
+            "description": "Stepping into the hallway feels risky—like something might notice.",
+            "hint_small": "Look around before charging ahead.",
+            "hint_strong": "Check the torch sconce and the painting first.",
+        },
+        "cabinet_lock": {
+            "description": "A small cabinet with a simple latch and a faint symbol carved into it.",
+            "hint_small": "A clue nearby might match that symbol.",
+            "hint_strong": "The painting frame has the same symbol pattern.",
+        },
+        "painting_clue": {
+            "description": "A cracked painting whose frame looks recently handled.",
+            "hint_small": "The frame might hide something.",
+            "hint_strong": "Try inspecting the top edge of the frame.",
+        },
+        "grate_requires_tool": {
+            "description": "A metal grate bolted down tight.",
+            "hint_small": "You'll need leverage.",
+            "hint_strong": "Something in the cabinet could help.",
+        },
+        "phrase_riddle": {
+            "description": "Faded writing on the wall: 'Speak the one thing that grows when shared.'",
+            "hint_small": "Think of ideas, not objects.",
+            "hint_strong": "A common answer is 'knowledge'.",
+        },
+
+        "final_escape": {
+            "description": "The opening beyond the grate looks like it might lead out.",
+            "hint_small": "If the grate is open, you might be able to climb down.",
+            "hint_strong": "Open the grate first.",
+        },
+
     },
-    "items": ["rusty_key", "note_piece"]
+
+    "items": [
+        "rusty_key",
+        "note_piece",
+        "small_cabinet_key",
+        "crowbar",
+        "chalk",
+    ],
 }
+
 
 # SECRET ground truth: only the Judge sees this (do NOT show to narrator / player)
 PUZZLE_TRUTH = {
@@ -44,7 +85,7 @@ PUZZLE_TRUTH = {
         "solved_flag": "door_unlocked",
         "on_success_patch": {"flags": {"door_unlocked": True}},
         "success_text": "The rusty key grinds in the lock… *click*.",
-        "fail_text": "The lock won’t budge."
+        "fail_text": "The lock won't budge."
     },
     "loose_brick_cache": {
         "type": "reveal_item_once",
@@ -56,7 +97,61 @@ PUZZLE_TRUTH = {
         },
         "success_text": "Behind the brick you find a rusty key.",
         "fail_text": "You find nothing else."
-    }
+    },
+
+    "hallway_entry": {
+        "type": "requires_flags",
+        "requires_flags": {"door_unlocked": True},
+        "on_success_patch": {"room": "hallway"},
+        "success_text": "You slip into the hallway beyond the cell door.",
+        "fail_text": "The door still holds fast."
+    },
+
+    "painting_clue": {
+        "type": "inspect_reveals_flag",
+        "requires_object": "painting",
+        "sets_flag": "saw_symbol_pattern",
+        "on_success_patch": {"flags": {"saw_symbol_pattern": True}},
+        "success_text": "You find a pattern of symbols carved along the frame.",
+        "fail_text": "You don't notice anything new."
+    },
+
+    "cabinet_lock": {
+        "type": "requires_flags_then_award_item",
+        "requires_flags": {"saw_symbol_pattern": True},
+        "award_item": "small_cabinet_key",
+        "on_success_patch": {"flags": {"cabinet_opened": True}},
+        "success_text": "The cabinet latch gives way after you match the symbols.",
+        "fail_text": "The cabinet doesn't make sense yet."
+    },
+
+    "grate_requires_tool": {
+        "type": "use_item_on_object",
+        "item": "crowbar",
+        "object": "grate",
+        "on_success_patch": {"flags": {"grate_open": True}},
+        "success_text": "With a screech of metal, the grate pops loose.",
+        "fail_text": "You can't shift it by hand."
+    },
+
+     "phrase_riddle": {
+        "type": "pattern_match",
+        "answers": ["knowledge", "an idea", "ideas", "wisdom"],
+        "on_success_patch": {"flags": {"wall_riddle_solved": True}},
+        "success_text": "The air feels lighter—like something acknowledged your words.",
+        "fail_text": "Nothing changes."
+    },
+
+    "final_escape": {
+        "type": "requires_flags",
+        "requires_flags": {"grate_open": True},
+        "on_success_patch": {"flags": {"escaped": True}},
+        "success_text": "Cold air rushes up from below. You climb down into freedom.",
+        "fail_text": "That way isn’t open yet."
+    },
+
+
+
 }
 
 # ----------------------------
@@ -114,6 +209,7 @@ def default_state():
             "found_note": False,
             "found_key": False,
             "door_unlocked": False,
+            "escaped": False,
             "hint_level": 0
         },
         "turn": 0
@@ -313,9 +409,10 @@ def main():
             for i, o in enumerate(opts, 1):
                 print(f"  {i}. {o}")
 
-        if state["flags"].get("door_unlocked"):
-            print("\n🎉 The door clicks open. You escape!")
+        if state["flags"].get("escaped"):
+            print("\n🎉 You escape!")
             break
+
 
             
 
