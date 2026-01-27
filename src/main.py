@@ -2,7 +2,7 @@ from openai import OpenAI
 import os, json
 from datetime import datetime, timezone
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+client = OpenAI()
 
 # ----------------------------
 # 1) Split "view" vs "truth"
