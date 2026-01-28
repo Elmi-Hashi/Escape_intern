@@ -154,12 +154,52 @@ PUZZLE_TRUTH = {
 
 }
 
+
+# Which puzzles are available from which room
+PUZZLE_LOCATIONS = {
+    "cell": {"door_lock", "loose_brick_cache", "hallway_entry"},
+    "hallway": {"painting_clue", "cabinet_lock", "grate_requires_tool", "phrase_riddle", "final_escape"},
+}
+
+def get_allowed_puzzles(room: str):
+    return PUZZLE_LOCATIONS.get(room, set())
+
+def build_room_scoped_payload(state):
+    room = state["room"]
+    allowed_puzzles = get_allowed_puzzles(room)
+
+    # Only show the CURRENT room (not all rooms)
+    room_view = {
+        "description": GAME_VIEW["rooms"][room]["description"],
+        "objects": GAME_VIEW["rooms"][room]["objects"],
+    }
+
+    # Only show puzzles available in this room
+    puzzles_view = {k: v for k, v in GAME_VIEW["puzzles"].items() if k in allowed_puzzles}
+    puzzles_truth = {k: v for k, v in PUZZLE_TRUTH.items() if k in allowed_puzzles}
+
+    scoped_game_view = {
+        "current_room": room,
+        "room": room_view,
+        "puzzles": puzzles_view,
+        "items": GAME_VIEW["items"],
+    }
+
+    return scoped_game_view, puzzles_truth
+
+
 # ----------------------------
 # 2) Two-pass prompts
 # ----------------------------
 
 JUDGE_PROMPT = """
 You are the Escape Room JUDGE. You are allowed to see the ground truth PUZZLE_TRUTH.
+
+Hard rules:
+- You will be given only the CURRENT room view and only puzzles available in that room.
+- The player may ONLY interact with objects that exist in the CURRENT room's object list.
+- Inventory items may be used anywhere, but ONLY on objects in the CURRENT room.
+- If the action targets an object not present in the CURRENT room, verdict MUST be "invalid" and no state changes.
 
 Your job:
 - Decide whether PLAYER_ACTION correctly solves or progresses a puzzle, using PUZZLE_TRUTH + CURRENT_STATE.
@@ -176,6 +216,7 @@ Output format (MUST be valid JSON):
   "reason_private": "short internal note (may include secrets; will NOT be shown to player)"
 }
 """
+
 
 NARRATOR_PROMPT = """
 You are the Puzzle Master narrator for a text-based Escape Room game.
@@ -197,13 +238,16 @@ Note: state_update should usually be {} because the engine already applied the j
 """
 
 # ----------------------------
-# 3) State + helpers
+# 3) State + helpers28:12
+
+
 # ----------------------------
 
 def default_state():
     return {
         "room": "cell",
         "inventory": [],
+        "solved": [],
        "flags": {
             "found_note": False,
             "found_key": False,
@@ -273,25 +317,51 @@ def apply_patch(state, patch):
     return state
 
 def validate_patch(patch):
-    """
-    Basic anti-hallucination checks for state updates.
-    """
     if not patch:
         return
 
-    # inventory validity (if inventory list is provided)
+    # room validity (only allow known rooms)
+    if "room" in patch:
+        if patch["room"] not in GAME_VIEW["rooms"]:
+            raise ValueError(f"Invalid room: {patch['room']}")
+
+    # inventory validity
     inv = patch.get("inventory")
     if inv is not None:
         for item in inv:
             if item not in GAME_VIEW["items"]:
                 raise ValueError(f"Invalid item in inventory: {item}")
 
-    # flags validity (only allow known flags)
+    # flags validity
     flags = patch.get("flags")
     if flags is not None:
         for flag in flags.keys():
             if flag not in default_state()["flags"]:
                 raise ValueError(f"Invalid flag: {flag}")
+
+def quick_object_guard(state, user_text):
+    allowed_objects = set(GAME_VIEW["rooms"][state["room"]]["objects"])
+    # naive substring match (good enough for small games)
+    mentioned = [obj for obj in allowed_objects if obj.lower() in user_text.lower()]
+
+    # detect mentions of objects from OTHER rooms
+    other_objects = set()
+    for rname, r in GAME_VIEW["rooms"].items():
+        if rname != state["room"]:
+            other_objects |= set(r["objects"])
+
+    mentioned_other = [obj for obj in other_objects if obj.lower() in user_text.lower()]
+    if mentioned_other and not mentioned:
+        return {
+            "verdict": "invalid",
+            "gm_result_text": "You can’t reach that from here.",
+            "state_update": {},
+            "award_item": None,
+            "reason_private": f"Player referenced other-room object(s): {mentioned_other}"
+        }
+    return None
+
+
 
 def award_item_to_state(state, item):
     if not item:
@@ -307,9 +377,11 @@ def award_item_to_state(state, item):
 # ----------------------------
 
 def call_judge(state, user_input):
+    scoped_view, scoped_truth = build_room_scoped_payload(state)
+
     payload = {
-        "GAME_VIEW": GAME_VIEW,
-        "PUZZLE_TRUTH": PUZZLE_TRUTH,
+        "GAME_VIEW": scoped_view,
+        "PUZZLE_TRUTH": scoped_truth,
         "CURRENT_STATE": state,
         "PLAYER_ACTION": user_input
     }
@@ -325,8 +397,10 @@ def call_judge(state, user_input):
     return safe_json_parse(resp.choices[0].message.content)
 
 def call_narrator(state, user_input, judge_result):
+    scoped_view, _ = build_room_scoped_payload(state)
+
     payload = {
-        "GAME_VIEW": GAME_VIEW,
+        "GAME_VIEW": scoped_view,
         "CURRENT_STATE": state,
         "PLAYER_ACTION": user_input,
         "JUDGE_RESULT": {
@@ -344,6 +418,7 @@ def call_narrator(state, user_input, judge_result):
         temperature=0.7
     )
     return safe_json_parse(resp.choices[0].message.content)
+
 
 # ----------------------------
 # 5) Main loop
@@ -363,8 +438,16 @@ def main():
 
         state["turn"] += 1
 
+        guard = quick_object_guard(state, user_text)
+        
+        if guard:
+            judge = guard
+        else:
+            judge = call_judge(state, user_text)
+
+
         # 1) Judge
-        judge = call_judge(state, user_text)
+        #judge = call_judge(state, user_text)
 
         patch = judge.get("state_update", {}) or {}
         try:
@@ -382,9 +465,13 @@ def main():
                 validate_patch(item_patch)
                 state = apply_patch(state, item_patch)
 
+        
+        
 
         except Exception as e:
             print("\n[Judge state update rejected:", e, "]")
+
+        print(f"\n[DEBUG] Current room: {state['room']}"),
 
         # 2) Narrator
         narr = call_narrator(state, user_text, judge)
@@ -428,4 +515,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
