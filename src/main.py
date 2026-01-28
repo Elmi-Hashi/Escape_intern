@@ -204,7 +204,6 @@ def default_state():
     return {
         "room": "cell",
         "inventory": [],
-        "solved": [],
        "flags": {
             "found_note": False,
             "found_key": False,
