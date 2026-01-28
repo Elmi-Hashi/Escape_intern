@@ -1,17 +1,10 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
-from typing import Optional, Dict, Any
-import uuid
+from typing import Optional, Dict, Any, List
 
-from main import (
-    default_state,
-    call_judge,
-    call_narrator,
-    validate_patch,
-    apply_patch,
-    award_item_to_state,
-    log_turn,
-)
+from game.state import default_state
+from game.engine import available_targets, apply_engine_result, EngineError
+from game.llm import call_judge, call_narrator
 
 app = FastAPI(title="Escape Room Server")
 
@@ -26,8 +19,9 @@ class TurnIn(BaseModel):
 class TurnOut(BaseModel):
     session_id: str
     narration: str
-    options: list
+    options: List[str]
     judge: dict
+    engine_result: dict
     state: dict
     escaped: bool
 
@@ -49,43 +43,34 @@ def turn(payload: TurnIn):
 
     state["turn"] += 1
 
-    # ---- JUDGE ----
-    judge = call_judge(state, user_text)
+    # 1) constrain judge to valid targets in the current room
+    avail = available_targets(state)
 
-    patch = judge.get("state_update", {}) or {}
+    # 2) judge returns intent (no state patch)
+    judge = call_judge(state, user_text, avail)
+
+    # 3) engine applies deterministically (this mutates state safely)
     try:
-        validate_patch(patch)
-        state = apply_patch(state, patch)
-
-        award_item = judge.get("award_item")
-        if award_item:
-            item_patch = award_item_to_state(state, award_item)
-            validate_patch(item_patch)
-            state = apply_patch(state, item_patch)
-
-    except Exception as e:
+        engine_result = apply_engine_result(state, judge)
+    except EngineError as e:
+        engine_result = {"ok": False, "gm_result_text": "Nothing changes."}
         judge = {
             "verdict": "invalid",
-            "gm_result_text": "",
-            "state_update": {},
-            "award_item": None,
-            "reason_private": str(e),
+            "intent": judge.get("intent"),
+            "target_type": judge.get("target_type"),
+            "target_id": judge.get("target_id"),
+            "item": judge.get("item"),
+            "answer": judge.get("answer"),
+            "gm_result_text": judge.get("gm_result_text", ""),
+            "reason_private": f"EngineError: {str(e)}",
         }
 
-    # ---- NARRATOR ----
-    narr = call_narrator(state, user_text, judge)
+    # 4) narrator uses the *engine_result* (consistent text) + updated state
+    narr = call_narrator(state, user_text, engine_result)
 
-    # ---- LOG ----
-    log_turn({
-        "turn": state["turn"],
-        "player_input": user_text,
-        "judge": judge,
-        "narrator": narr,
-        "state": state
-    })
+    escaped = bool(state.get("won", False))
 
-    escaped = bool(state["flags"].get("escaped"))
-
+    # store back
     SESSIONS[session_id] = state
 
     return TurnOut(
@@ -94,8 +79,14 @@ def turn(payload: TurnIn):
         options=narr.get("options", []) or [],
         judge={
             "verdict": judge.get("verdict"),
-            "gm_result_text": judge.get("gm_result_text"),
+            "intent": judge.get("intent"),
+            "target_type": judge.get("target_type"),
+            "target_id": judge.get("target_id"),
+            "item": judge.get("item"),
+            "answer": judge.get("answer"),
+            "judge_text": judge.get("gm_result_text"),  # neutral attempt text
         },
+        engine_result=engine_result,
         state=state,
-        escaped=escaped,
+        escaped=escaped
     )
