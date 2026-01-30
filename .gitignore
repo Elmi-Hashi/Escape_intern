@@ -1,9 +1,57 @@
-# Python cache
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
+# =========================
+# Python virtual environment
+# =========================
+.venv/
+venv/
+env/
 
+# =========================
+# Python bytecode / caches
+# =========================
+__pycache__/
+*.py[cod]
+*$py.class
+
+# =========================
+# Test / lint / tool caches
+# =========================
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# =========================
 # Logs
-*.log
-game_log.json
+# =========================
+*log.json
+
+
+# =========================
+# Environment variables
+# =========================
+.env
+.env.*
+!.env.example
+
+# =========================
+# OS / editor junk
+# =========================
+.DS_Store
+Thumbs.db
+
+.vscode/
+.idea/
+
+# =========================
+# Build / runtime artifacts
+# =========================
+dist/
+build/
+.eggs/
+*.egg-info/
+
+# =========================
+# FastAPI / Uvicorn
+# =========================
+*.pid
