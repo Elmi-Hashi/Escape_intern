@@ -1,4 +1,4 @@
-import re, math
+import re, math, os
 from sentence_transformers import SentenceTransformer
 from duckduckgo_search import DDGS
 
@@ -68,32 +68,60 @@ def engine_try_unlock_door(state, room_id: str, user_text: str):
 
 def wants_room_exit(text: str) -> bool:
     t = _wordish(text)
-    if "door" in t:
-        return True
-    if "exit" in t or "leave" in t:
-        return True
-    if "out of here" in t or "get out" in t or "go through" in t:
-        return True
-    return False
+    return any(kw in t for kw in [
+        "door", "exit", "leave", "go through", "through the door", "get out", "out of here",
+        "enter", "step through", "walk through"
+    ])
+
+def wants_go_back(text: str) -> bool:
+    t = _wordish(text)
+    return any(kw in t for kw in [
+        "go back", "back", "previous", "prev", "return", "head back", "turn back"
+    ])
 
 def try_move(state, user_text: str):
     room = state["room"]
     edges = state["graph"].get(room, [])
     if not edges:
         return None, None
+
     if not wants_room_exit(user_text):
         return None, None
 
-    edge = edges[0]
+    going_back = wants_go_back(user_text)
+
+    # pick edge: back if requested and available; otherwise forward
+    edge = None
+    if going_back:
+        for e in edges:
+            if e.get("direction") == "back":
+                edge = e
+                break
+        if edge is None:
+            return False, "You can’t go back from here."
+    else:
+        for e in edges:
+            if e.get("direction") == "forward":
+                edge = e
+                break
+        if edge is None:
+            return False, "There’s nowhere forward to go from here."
+
+    # enforce requirements for chosen edge
     req = edge.get("requires_flags") or {}
     for k, v in req.items():
         if state["flags"].get(k) != v:
             return False, "You try the door, but it’s still blocked."
 
     state["room"] = edge["to"]
+
     if state["room"] == state["exit_room"]:
         state["flags"]["escaped"] = True
         return True, "You push through the door and feel open air—freedom."
+
+    if edge.get("direction") == "back":
+        return True, "You retrace your steps back into the previous room."
+
     return True, "You pass through the door into the next room."
 
 
@@ -216,3 +244,97 @@ def build_tool_candidates_from_stations(stations: dict):
 
 def station_allows_tool(spec, obj: str, tool: str) -> bool:
     return tool in spec["object_to_tools"].get(obj, [])
+
+
+
+DEV_MODE = os.getenv("DEV_MODE", "0") == "1"
+
+def dev_parse_command(text: str):
+    t = text.strip()
+    if not t.startswith(":"):
+        return None
+    parts = t[1:].strip().split()
+    if not parts:
+        return ("help", None)
+    cmd = parts[0].lower()
+    arg = " ".join(parts[1:]).strip() if len(parts) > 1 else None
+    return (cmd, arg)
+
+def dev_handle_command(state, arg_cmd, get_room_spec_fn, ensure_graph_fn, graph_len=4):
+    """
+    Returns (handled:bool, message:str)
+    """
+    cmd, arg = arg_cmd
+
+    if cmd in {"help", "h", "?"}:
+        return True, (
+            "DEV commands:\n"
+            "  :rooms            list rooms\n"
+            "  :goto N|room_id   jump to room (e.g. :goto 2 or :goto room_2)\n"
+            "  :where            show current room + exits\n"
+            "  :seed             show seed/theme\n"
+            "  :state            show inventory/flags\n"
+        )
+
+    if cmd == "rooms":
+        # ensure graph exists so we know how many rooms exist logically
+        ensure_graph_fn(state, length=graph_len)
+        rooms = sorted([k for k in state["graph"].keys() if k.startswith("room_")],
+                       key=lambda x: int(x.split("_")[1]))
+        made = set(state["room_cache"].keys())
+        lines = []
+        for r in rooms:
+            mark = " (current)" if r == state["room"] else ""
+            gen = " [generated]" if r in made else ""
+            lines.append(f"- {r}{mark}{gen}")
+        lines.append(f"- {state['exit_room']} (exit)")
+        return True, "\n".join(lines)
+
+    if cmd == "goto":
+        if not arg:
+            return True, "Usage: :goto 2  OR  :goto room_2"
+        ensure_graph_fn(state, length=graph_len)
+
+        target = arg.strip()
+        if re.fullmatch(r"\d+", target):
+            target = f"room_{int(target)}"
+
+        if target != state["exit_room"] and target not in state["graph"]:
+            return True, f"Unknown room: {target}"
+
+        # generate room if needed (except outside)
+        if target != state["exit_room"]:
+            get_room_spec_fn(state, target)
+
+        state["room"] = target
+
+    # trigger win if outside
+        if target == state["exit_room"]:
+            state["flags"]["escaped"] = True
+            return True, "Teleported outside. You escape!"
+
+        return True, f"Teleported to {target}."
+
+    if cmd == "where":
+        room = state["room"]
+        exits = state["graph"].get(room, [])
+        if not exits:
+            return True, f"You are in {room}. No exits."
+        lines = [f"You are in {room}. Exits:"]
+        for e in exits:
+            req = e.get("requires_flags") or {}
+            req_txt = "" if not req else f" requires {req}"
+            lines.append(f"- {e.get('direction','?')} -> {e['to']}{req_txt}")
+        return True, "\n".join(lines)
+
+    if cmd == "seed":
+        return True, f"Seed={state.get('seed')} theme_id={state.get('theme_id')}"
+
+    if cmd == "state":
+        inv = ", ".join(state["inventory"]) if state["inventory"] else "(empty)"
+        # show only true flags to avoid spam
+        true_flags = [k for k,v in state["flags"].items() if v]
+        tf = ", ".join(true_flags) if true_flags else "(none true)"
+        return True, f"Room={state['room']}\nInventory={inv}\nTrue flags={tf}"
+
+    return True, f"Unknown dev command: :{cmd} (try :help)"

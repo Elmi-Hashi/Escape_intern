@@ -1,5 +1,10 @@
+# escape_room/procgen.py
 import random
 from .util import stable_hash
+
+# ============================
+# Procedural content templates
+# ============================
 
 THEMES = [
     ("dungeon", "torchlit stone", ["door", "loose brick", "desk", "bed"]),
@@ -41,55 +46,108 @@ CIPHERS = [
     ("FUBSWR", 3, "CRYPTO"),
 ]
 
+
+# ============================
+# Graph + theme selection
+# ============================
+
 def ensure_run_graph(state, length: int = 4):
-    if state["graph"]:
+    """
+    Build a linear graph:
+      room_0 <-> room_1 <-> ... <-> room_{length-1} -> outside
+
+    Forward movement requires unlocked_room_i.
+    Backward movement is always allowed (no lock), so rooms remain revisitable.
+    """
+    if state.get("graph"):
         return
-    edges = {}
+
+    edges: dict[str, list[dict]] = {}
+
     for i in range(length):
         rid = f"room_{i}"
+        edges.setdefault(rid, [])
+
+        # forward edge
         nxt = f"room_{i+1}" if i < length - 1 else state["exit_room"]
-        edges[rid] = [{
+        edges[rid].append({
             "to": nxt,
             "via": "door",
+            "direction": "forward",
             "requires_flags": {f"unlocked_{rid}": True},
-        }]
+        })
+
+        # backward edge (only if not the first room)
+        if i > 0:
+            prev = f"room_{i-1}"
+            edges[rid].append({
+                "to": prev,
+                "via": "door",
+                "direction": "back",
+                "requires_flags": {},  # allow backtracking freely
+            })
+
     edges[state["exit_room"]] = []
     state["graph"] = edges
 
+
 def set_run_theme_once(state):
-    if state["theme_id"] is not None:
+    if state.get("theme_id") is not None:
         return
     rng = random.Random(stable_hash(str(state["seed"])))
     state["theme_id"] = rng.randrange(len(THEMES))
 
+
+# ============================
+# Room generation
+# ============================
+
 def generate_room_spec(state, room_id: str) -> dict:
+    """
+    Generates one room spec deterministically from (seed, room_id).
+    IMPORTANT CHANGE: fewer objects per room
+      - swaps: 0–1 (instead of 1–2)
+      - extras: 0–2 (instead of 2–4)
+      - signature does NOT add a new object (it is chosen from objects)
+    """
     rng = random.Random(stable_hash(f"{state['seed']}::{room_id}"))
     theme, lighting, base_objs = THEMES[state["theme_id"]]
     area = rng.choice(SUBAREAS.get(theme, ["chamber"]))
 
+    # Start with core objects
     objects = list(base_objs)
+
+    # Swaps (0–1) for variety without increasing count
     swaps = list(BASE_SWAPS.get(theme, []))
     rng.shuffle(swaps)
-    for (a, b) in swaps[: rng.randint(1, 2)]:
+    for (a, b) in swaps[: rng.randint(0, 1)]:
         objects = [b if o == a else o for o in objects]
 
+    # Ensure door exists
     if "door" not in objects:
         objects.append("door")
 
-    extras = list(EXTRA_PROPS.get(theme, []))
-    rng.shuffle(extras)
-    objects += extras[: rng.randint(2, 4)]
+    # Extras (0–2) to reduce clutter
+    # extras = list(EXTRA_PROPS.get(theme, []))
+    # rng.shuffle(extras)
+    # objects += extras[: rng.randint(0, 2)]
 
-    signature_obj = rng.choice(extras) if extras else f"{theme} marker"
-    if signature_obj not in objects:
-        objects.append(signature_obj)
+    #use when removing extras temp
+    extras = []
 
+    # Note always present (keeps the "read/inspect note" affordance)
     if "note" not in objects:
         objects.append("note")
 
+    # Deduplicate while preserving order
     seen = set()
     objects = [o for o in objects if not (o in seen or seen.add(o))]
 
+    # Signature: choose an existing object (does NOT add an extra item)
+    non_door_objs = [o for o in objects if "door" not in o.lower()]
+    signature_obj = rng.choice(non_door_objs) if non_door_objs else "note"
+
+    # Items catalog
     key_item = f"key_{room_id}"
     if key_item not in state["items_catalog"]:
         state["items_catalog"].append(key_item)
@@ -98,6 +156,7 @@ def generate_room_spec(state, room_id: str) -> dict:
     if tool_item not in state["items_catalog"]:
         state["items_catalog"].append(tool_item)
 
+    # Crowbar appears in one deterministic room
     crowbar_index = int(stable_hash(str(state["seed"]))[:2], 16) % 6
     crowbar_room = f"room_{crowbar_index}"
     has_crowbar_here = (room_id == crowbar_room)
@@ -105,12 +164,11 @@ def generate_room_spec(state, room_id: str) -> dict:
     cipher_text, cipher_shift, cipher_plain = rng.choice(CIPHERS)
     riddle_q, riddle_answers = rng.choice(RIDDLE_QA)
 
-    puzzles_truth = {}
-    puzzles_view = {}
+    puzzles_truth: dict[str, dict] = {}
+    puzzles_view: dict[str, dict] = {}
 
-    non_door_objs = [o for o in objects if "door" not in o.lower()]
-    searchable = signature_obj if rng.random() < 0.5 else rng.choice(non_door_objs)
-
+    # Cache puzzle: hide key in a chosen object
+    searchable = signature_obj if rng.random() < 0.5 else rng.choice(non_door_objs or ["note"])
     pid_cache = f"{room_id}__cache"
     puzzles_view[pid_cache] = {
         "description": f"Something about the {searchable} seems worth checking closely.",
@@ -126,9 +184,10 @@ def generate_room_spec(state, room_id: str) -> dict:
         "fail_text": "You find nothing else."
     }
 
+    # Optional crowbar stash puzzle
     if has_crowbar_here:
         pid_tool = f"{room_id}__tool_cache"
-        stash_obj = rng.choice(non_door_objs)
+        stash_obj = rng.choice(non_door_objs or ["note"])
         puzzles_view[pid_tool] = {
             "description": f"A spot near the {stash_obj} looks disturbed—like something was stashed there.",
             "hint_small": "Try searching for a tool.",
@@ -143,6 +202,7 @@ def generate_room_spec(state, room_id: str) -> dict:
             "fail_text": "Nothing else seems hidden there."
         }
 
+    # Door lock puzzle
     pid_lock = f"{room_id}__door_lock"
     puzzles_view[pid_lock] = {
         "description": "The door has a stubborn lock.",
@@ -157,6 +217,7 @@ def generate_room_spec(state, room_id: str) -> dict:
         "fail_text": "The lock won’t budge."
     }
 
+    # Riddle puzzle
     pid_riddle = f"{room_id}__riddle"
     puzzles_view[pid_riddle] = {
         "description": f"Faded writing: '{riddle_q}'",
@@ -171,13 +232,14 @@ def generate_room_spec(state, room_id: str) -> dict:
         "fail_text": "Nothing changes."
     }
 
+    # Tool-required cipher puzzle (only if a station object exists)
     station_obj = None
     for candidate in ["desk", "writing desk", "console", "status terminal", "workbench", "steel table"]:
         if candidate in objects:
             station_obj = candidate
             break
 
-    object_to_tools = {}
+    object_to_tools: dict[str, list[str]] = {}
     if station_obj:
         pid_cipher = f"{room_id}__cipher"
         puzzles_view[pid_cipher] = {
@@ -198,6 +260,7 @@ def generate_room_spec(state, room_id: str) -> dict:
         }
         object_to_tools[station_obj] = ["caesar_decrypt"]
 
+    # Allowed patch keys
     allowed_flags = set()
     allowed_items_awarded = set()
     for p in puzzles_truth.values():
@@ -232,6 +295,11 @@ def generate_room_spec(state, room_id: str) -> dict:
         "meta": {"area": area, "signature_object": signature_obj},
     }
 
+
+# ============================
+# Spec caching + payload builder
+# ============================
+
 def get_room_spec(state, room_id: str) -> dict:
     cache = state["room_cache"]
     if room_id not in cache:
@@ -241,9 +309,11 @@ def get_room_spec(state, room_id: str) -> dict:
                 state["flags"][fk] = False
     return cache[room_id]
 
+
 def build_room_scoped_payload(state):
     spec = get_room_spec(state, state["room"])
     room_id = state["room"]
+
     room_view = spec["game_view"]["rooms"][room_id]
     puzzles_view = spec["game_view"]["puzzles"]
     puzzles_truth = spec["puzzles_truth"]

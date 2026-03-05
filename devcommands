@@ -1,0 +1,13 @@
+Commands:
+
+:rooms → list all generated rooms + current
+
+:goto 2 → jump to room_2 (generates it if missing)
+
+:goto room_3 → jump by id
+
+:where → show current room + exits
+
+:seed → show seed/theme
+
+:state → quick state dump

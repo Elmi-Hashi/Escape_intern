@@ -9,11 +9,28 @@ from escape_room.engine import (
 )
 from escape_room.llm_api import call_judge, call_narrator, call_tool_selector
 
+from escape_room.procgen import ensure_run_graph, set_run_theme_once, get_room_spec, build_room_scoped_payload
+from escape_room.util import default_state
+from escape_room.engine import DEV_MODE, dev_parse_command, dev_handle_command
+import time
+
+def end_if_escaped(state):
+    if state.get("flags", {}).get("escaped") is True:
+        print("\n🎉 You escape!")
+        raise SystemExit(0)  # immediate, works even if you were about to 'continue'
+    
+def show_current_room(state):
+    if state["room"] == state["exit_room"]:
+        print("\nCold air and open sky. You're out.")
+        return
+    spec, scoped_view, _ = build_room_scoped_payload(state)
+    print("\n" + scoped_view["room"]["description"])
+
 
 def main():
     state = default_state()
     set_run_theme_once(state)
-    ensure_run_graph(state, length=4)
+    ensure_run_graph(state, length=3)
 
     get_room_spec(state, state["room"])
     theme_name, _, _ = THEMES[state["theme_id"]]
@@ -29,6 +46,29 @@ def main():
         user_text = input("\nYou: ").strip()
         if user_text.lower() in {"quit", "exit"}:
             break
+
+                # DEV MODE: handle commands like :goto 2
+        if DEV_MODE:
+            parsed = dev_parse_command(user_text)
+            if parsed:
+                handled, msg = dev_handle_command(
+                    state,
+                    parsed,
+                    get_room_spec_fn=get_room_spec,
+                    ensure_graph_fn=ensure_run_graph,
+                    graph_len=4,   # keep in sync with your run length
+                )
+                if handled:
+                    print("\n[DEV]", msg)
+
+                    # After teleport, show the room description (if not outside)
+                    if state["room"] != state["exit_room"]:
+                        spec, scoped_view, scoped_truth = build_room_scoped_payload(state)
+                        print("\n" + scoped_view["room"]["description"])
+                    else:
+                        print("\nCold air and open sky. You're out.")
+                    end_if_escaped(state)
+                    continue
 
         state["turn"] += 1
         spec, scoped_view, scoped_truth = build_room_scoped_payload(state)
@@ -73,9 +113,13 @@ def main():
 
         # 1) Engine: movement
         moved, move_text = try_move(state, user_text)
+        end_if_escaped(state)
+
         if moved is True:
             if state["room"] != state["exit_room"]:
                 get_room_spec(state, state["room"])
+            time.sleep(1)
+            show_current_room(state)
             spec, scoped_view, scoped_truth = build_room_scoped_payload(state)
             judge = {
                 "verdict": "partial",
@@ -175,6 +219,8 @@ def main():
                 try:
                     validate_patch(state, spec, patch)
                     state = apply_patch(state, patch)
+
+                    end_if_escaped(state)
 
                     award_item = judge.get("award_item")
                     if award_item in (None, "", "null", "None", "NULL"):
