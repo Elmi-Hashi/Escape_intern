@@ -1,0 +1,6 @@
+/* App-level styles — most styling is handled via Tailwind in each component */
+#root {
+  height: 100vh;
+  width: 100vw;
+  display: flex;
+}

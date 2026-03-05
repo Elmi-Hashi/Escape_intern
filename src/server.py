@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, Dict, Any, List
 
@@ -7,6 +8,13 @@ from game.engine import available_targets, apply_engine_result, EngineError
 from game.llm import call_judge, call_narrator
 
 app = FastAPI(title="Escape Room Server")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://localhost:5174", "http://localhost:5175"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 SESSIONS: Dict[str, Dict[str, Any]] = {}
 

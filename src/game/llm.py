@@ -1,9 +1,13 @@
 import json
 import os
+from pathlib import Path
+from dotenv import load_dotenv
 from openai import OpenAI
 
 from .prompts import JUDGE_PROMPT, NARRATOR_PROMPT
 from .content import GAME_VIEW, TRUTH
+
+load_dotenv(Path(__file__).parent.parent / ".env")
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
@@ -23,12 +27,11 @@ def call_judge(state, user_input: str, available):
     }
 
     resp = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model="gpt-5-mini",
         messages=[
             {"role": "system", "content": JUDGE_PROMPT},
             {"role": "user", "content": json.dumps(payload)},
         ],
-        temperature=0.1,
     )
     return safe_json_parse(resp.choices[0].message.content)
 
@@ -46,6 +49,5 @@ def call_narrator(state, user_input: str, engine_result: dict):
             {"role": "system", "content": NARRATOR_PROMPT},
             {"role": "user", "content": json.dumps(payload)},
         ],
-        temperature=0.7,
     )
     return safe_json_parse(resp.choices[0].message.content)
