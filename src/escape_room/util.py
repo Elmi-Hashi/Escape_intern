@@ -62,13 +62,23 @@ def default_state(seed: int | None = None):
         seed = random.randint(1, 10_000_000)
     return {
         "seed": seed,
+        # engine expects the current room at state["room"]
         "room": "room_0",
+        # optional alias (doesn't hurt; useful for UI)
+        "current_room": "room_0",
         "inventory": [],
-        "flags": {"escaped": False},  # engine-owned
+        # engine-owned flag: escaped
+        "flags": {"escaped": False},
         "turn": 0,
         "room_cache": {},     # room_id -> RoomSpec
         "graph": {},          # room_id -> list[edge]
         "items_catalog": [],  # items used in this run
         "exit_room": "outside",
-        "theme_id": None,     # set once in main()
+        "story": None,        # story blueprint JSON
+        "room_plan": {},      # room_id -> {subarea_name,purpose,progression,constraint,signature_mechanic}
+        "run_title": None,
+        "run_setting": None,
+        "run_premise": None,
+        "run_goal": None,
+        "visited_rooms": set(),
     }

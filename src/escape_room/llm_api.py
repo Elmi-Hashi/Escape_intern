@@ -1,9 +1,19 @@
 import json
 from .config import client, MODEL
-from .prompts import JUDGE_PROMPT, NARRATOR_PROMPT, TOOL_SELECTOR_PROMPT
+from .prompts import (
+    JUDGE_PROMPT, NARRATOR_PROMPT, TOOL_SELECTOR_PROMPT,
+    STORY_DESIGNER_PROMPT, ROOM_DESIGNER_PROMPT, INTENT_PROMPT
+)
 from .util import to_jsonable, safe_json_parse
 
+
 def call_judge(state, scoped_view, scoped_truth, user_input, tool_ctx=None):
+    """
+    Judge decides puzzle correctness and outputs a JSON patch + optional award_item.
+    scoped_view: the room-scoped GAME_VIEW for the current room
+    scoped_truth: the PUZZLE_TRUTH for the current room
+    tool_ctx: optional {tool_station_object, tool_used, tool_args, tool_output}
+    """
     payload = {
         "GAME_VIEW": scoped_view,
         "PUZZLE_TRUTH": scoped_truth,
@@ -21,6 +31,26 @@ def call_judge(state, scoped_view, scoped_truth, user_input, tool_ctx=None):
         max_tokens=700
     )
     return safe_json_parse(resp.choices[0].message.content)
+
+
+def call_intent_parser(state, scoped_view, user_text):
+    payload = {
+        "CURRENT_ROOM": scoped_view.get("current_room"),
+        "EXITS": scoped_view.get("exits", []),
+        "ROOM_OBJECTS": (scoped_view.get("room") or {}).get("objects", []),
+        "USER_TEXT": user_text,
+    }
+    resp = client.chat.completions.create(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": INTENT_PROMPT},
+            {"role": "user", "content": json.dumps(to_jsonable(payload))}
+        ],
+        temperature=0.0,
+        max_tokens=250,
+    )
+    return safe_json_parse(resp.choices[0].message.content)
+
 
 def call_narrator(state, scoped_view, user_input, judge_result, engine_event_text=""):
     payload = {
@@ -44,6 +74,7 @@ def call_narrator(state, scoped_view, user_input, judge_result, engine_event_tex
     )
     return safe_json_parse(resp.choices[0].message.content)
 
+
 def call_tool_selector(user_text: str, top_candidates):
     payload = {
         "USER_TEXT": user_text,
@@ -60,5 +91,60 @@ def call_tool_selector(user_text: str, top_candidates):
         ],
         temperature=0.0,
         max_tokens=250
+    )
+    return safe_json_parse(resp.choices[0].message.content)
+
+
+def call_story_designer(*, seed: int, room_count: int, exit_room_id: str = "outside") -> dict:
+    """Generate a story blueprint with freeform setting and per-room intentions."""
+    payload = {
+        "SEED": seed,
+        "ROOM_COUNT": room_count,
+        "EXIT_ROOM_ID": exit_room_id,
+    }
+    resp = client.chat.completions.create(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": STORY_DESIGNER_PROMPT},
+            {"role": "user", "content": json.dumps(to_jsonable(payload))}
+        ],
+        temperature=0.7,
+        max_tokens=900
+    )
+    return safe_json_parse(resp.choices[0].message.content)
+
+
+def call_room_designer(
+    *,
+    story: dict,
+    room_id: str,
+    subarea_name: str,
+    purpose: str,
+    constraint: str,
+    signature_mechanic: str,
+    min_items: int = 6,
+    max_items: int = 9,
+) -> dict:
+    """Generate a structured RoomModel (items + role_tags + affordances)."""
+    payload = {
+        "SETTING": story.get("setting") or story.get("theme") or "",
+        "PREMISE": story.get("premise") or "",
+        "GOAL": story.get("goal") or "",
+        "ROOM_ID": room_id,
+        "SUBAREA_NAME": subarea_name,
+        "PURPOSE": purpose,
+        "CONSTRAINT": constraint,
+        "SIGNATURE_MECHANIC": signature_mechanic,
+        "MIN_ITEMS": min_items,
+        "MAX_ITEMS": max_items,
+    }
+    resp = client.chat.completions.create(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": ROOM_DESIGNER_PROMPT},
+            {"role": "user", "content": json.dumps(to_jsonable(payload))}
+        ],
+        temperature=0.7,
+        max_tokens=900
     )
     return safe_json_parse(resp.choices[0].message.content)

@@ -1,38 +1,7 @@
 # escape_room/procgen.py
 import random
 from .util import stable_hash
-
-# ============================
-# Procedural content templates
-# ============================
-
-THEMES = [
-    ("dungeon", "torchlit stone", ["door", "loose brick", "desk", "bed"]),
-    ("laboratory", "cold fluorescent light", ["door", "metal cabinet", "workbench", "vent"]),
-    ("manor", "dusty candlelight", ["door", "painting", "desk", "wardrobe"]),
-    ("spaceship", "dim emergency lights", ["door", "console", "locker", "floor grate"]),
-]
-
-EXTRA_PROPS = {
-    "dungeon": ["rusty chain", "skull", "torch sconce", "iron ring", "straw pile", "moldy bucket"],
-    "laboratory": ["broken vial", "warning sign", "rubber gloves", "clipboard", "test tube rack", "stained apron"],
-    "manor": ["grand mirror", "candelabra", "music box", "curtain", "locked drawer", "silver tray"],
-    "spaceship": ["status panel", "cable bundle", "oxygen canister", "sealed hatch", "toolkit", "burnt circuit board"],
-}
-
-SUBAREAS = {
-    "dungeon": ["guard cell", "torture alcove", "storage vault", "chapel ruin", "drain tunnel"],
-    "laboratory": ["analysis bay", "cold room", "specimen ward", "decontamination nook", "server closet"],
-    "manor": ["library wing", "drawing room", "servants’ corridor", "attic landing", "music salon"],
-    "spaceship": ["engine bay", "med bay", "crew quarters", "cargo junction", "navigation pit"],
-}
-
-BASE_SWAPS = {
-    "spaceship": [("locker", "storage crate"), ("console", "status terminal"), ("floor grate", "maintenance hatch")],
-    "laboratory": [("workbench", "steel table"), ("metal cabinet", "specimen locker"), ("vent", "air scrubber")],
-    "manor": [("wardrobe", "sideboard"), ("painting", "portrait"), ("desk", "writing desk")],
-    "dungeon": [("bed", "straw cot"), ("loose brick", "cracked stone"), ("desk", "rough table")],
-}
+from .llm_api import call_story_designer, call_room_designer
 
 RIDDLE_QA = [
     ("Speak the one thing that grows when shared.", ["knowledge", "wisdom", "an idea", "ideas"]),
@@ -48,17 +17,81 @@ CIPHERS = [
 
 
 # ============================
-# Graph + theme selection
+# Story blueprint (Story AI)
+# ============================
+
+def _story_ok(story: dict, room_count: int) -> bool:
+    if not isinstance(story, dict):
+        return False
+    rooms = story.get("rooms")
+    if not isinstance(rooms, list) or len(rooms) != room_count:
+        return False
+    for i, r in enumerate(rooms):
+        if not isinstance(r, dict):
+            return False
+        if r.get("room_id") != f"room_{i}":
+            return False
+    return True
+
+
+def init_story_once(state, room_count: int):
+    """Run once per game. Produces freeform setting + per-room intentions."""
+    if state.get("story") is not None and state.get("room_plan"):
+        return
+
+    story = call_story_designer(
+        seed=state["seed"],
+        room_count=room_count,
+        exit_room_id=state["exit_room"],
+    )
+
+    if not _story_ok(story, room_count):
+        story = {
+            "title": "Escape",
+            "setting": "an unfamiliar place",
+            "premise": "You wake somewhere you don't recognize.",
+            "goal": "Find a way out.",
+            "rooms": [
+                {
+                    "room_id": f"room_{i}",
+                    "subarea_name": f"room {i}",
+                    "purpose": "A step toward escape.",
+                    "progression": "You feel closer to leaving.",
+                    "constraint": "This area has an unusual constraint.",
+                    "signature_mechanic": "search and deduce",
+                }
+                for i in range(room_count)
+            ],
+            "exit": {"room_id": state["exit_room"], "description": "Freedom."},
+        }
+
+    state["story"] = story
+    state["run_title"] = story.get("title")
+    state["run_setting"] = story.get("setting")
+    state["run_premise"] = story.get("premise")
+    state["run_goal"] = story.get("goal")
+
+    rp = {}
+    for r in story.get("rooms", []):
+        rid = r.get("room_id")
+        if not rid:
+            continue
+        rp[rid] = {
+            "subarea_name": r.get("subarea_name") or "room",
+            "purpose": r.get("purpose") or "",
+            "progression": r.get("progression") or "",
+            "constraint": r.get("constraint") or "",
+            "signature_mechanic": r.get("signature_mechanic") or "",
+        }
+    state["room_plan"] = rp
+
+
+# ============================
+# Graph
 # ============================
 
 def ensure_run_graph(state, length: int = 4):
-    """
-    Build a linear graph:
-      room_0 <-> room_1 <-> ... <-> room_{length-1} -> outside
-
-    Forward movement requires unlocked_room_i.
-    Backward movement is always allowed (no lock), so rooms remain revisitable.
-    """
+    """Build a linear graph with backtracking."""
     if state.get("graph"):
         return
 
@@ -68,34 +101,97 @@ def ensure_run_graph(state, length: int = 4):
         rid = f"room_{i}"
         edges.setdefault(rid, [])
 
-        # forward edge
         nxt = f"room_{i+1}" if i < length - 1 else state["exit_room"]
         edges[rid].append({
             "to": nxt,
-            "via": "door",
+            "via": "exit",
             "direction": "forward",
             "requires_flags": {f"unlocked_{rid}": True},
         })
 
-        # backward edge (only if not the first room)
         if i > 0:
             prev = f"room_{i-1}"
             edges[rid].append({
                 "to": prev,
-                "via": "door",
+                "via": "exit",
                 "direction": "back",
-                "requires_flags": {},  # allow backtracking freely
+                "requires_flags": {},
             })
 
     edges[state["exit_room"]] = []
     state["graph"] = edges
 
 
-def set_run_theme_once(state):
-    if state.get("theme_id") is not None:
-        return
-    rng = random.Random(stable_hash(str(state["seed"])))
-    state["theme_id"] = rng.randrange(len(THEMES))
+# ============================
+# RoomModel helpers
+# ============================
+
+def _normalize_label(label: str) -> str:
+    if not isinstance(label, str):
+        return ""
+    s = " ".join(label.strip().split())
+    if not s:
+        return ""
+    parts = s.split()
+    if len(parts) > 5:
+        s = " ".join(parts[:5])
+    return s
+
+
+def _dedup_preserve(seq: list[str]) -> list[str]:
+    seen = set()
+    out = []
+    for x in seq:
+        if x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out
+
+
+REQUIRED_SINGLETON_TAGS = ["exit", "info_source"]
+REQUIRED_AT_LEAST_ONE_TAGS = ["container", "surface"]
+
+
+def validate_room_model(model: dict) -> tuple[bool, str]:
+    if not isinstance(model, dict):
+        return False, "model_not_dict"
+    items = model.get("items")
+    zones = model.get("zones")
+    if not isinstance(items, list) or len(items) < 4:
+        return False, "items_missing"
+    if not isinstance(zones, list) or len(zones) < 2:
+        return False, "zones_missing"
+
+    tag_counts = {t: 0 for t in REQUIRED_SINGLETON_TAGS + REQUIRED_AT_LEAST_ONE_TAGS}
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        tags = it.get("role_tags") or []
+        if not isinstance(tags, list):
+            continue
+        lowtags = [str(t).lower() for t in tags]
+        for t in tag_counts:
+            if t in lowtags:
+                tag_counts[t] += 1
+
+    for t in REQUIRED_SINGLETON_TAGS:
+        if tag_counts[t] != 1:
+            return False, f"need_exactly_one_{t}"
+    for t in REQUIRED_AT_LEAST_ONE_TAGS:
+        if tag_counts[t] < 1:
+            return False, f"need_{t}"
+
+    return True, "ok"
+
+
+def build_role_map(items: list[dict]) -> dict[str, dict]:
+    role_map: dict[str, dict] = {}
+    for it in items:
+        tags = [str(t).lower() for t in (it.get("role_tags") or [])]
+        for role in ["exit", "info_source", "container", "surface"]:
+            if role in tags and role not in role_map:
+                role_map[role] = it
+    return role_map
 
 
 # ============================
@@ -103,49 +199,63 @@ def set_run_theme_once(state):
 # ============================
 
 def generate_room_spec(state, room_id: str) -> dict:
-    """
-    Generates one room spec deterministically from (seed, room_id).
-    IMPORTANT CHANGE: fewer objects per room
-      - swaps: 0–1 (instead of 1–2)
-      - extras: 0–2 (instead of 2–4)
-      - signature does NOT add a new object (it is chosen from objects)
-    """
     rng = random.Random(stable_hash(f"{state['seed']}::{room_id}"))
-    theme, lighting, base_objs = THEMES[state["theme_id"]]
-    area = rng.choice(SUBAREAS.get(theme, ["chamber"]))
 
-    # Start with core objects
-    objects = list(base_objs)
+    plan = (state.get("room_plan") or {}).get(room_id, {}) or {}
+    area = plan.get("subarea_name") or "room"
+    purpose = plan.get("purpose") or ""
+    constraint = plan.get("constraint") or ""
+    signature_mechanic = plan.get("signature_mechanic") or ""
 
-    # Swaps (0–1) for variety without increasing count
-    swaps = list(BASE_SWAPS.get(theme, []))
-    rng.shuffle(swaps)
-    for (a, b) in swaps[: rng.randint(0, 1)]:
-        objects = [b if o == a else o for o in objects]
+    designed_desc = None
+    objects = None
+    room_items = None
+    role_map = None
 
-    # Ensure door exists
-    if "door" not in objects:
-        objects.append("door")
+    if state.get("story"):
+        designed = call_room_designer(
+            story=state["story"],
+            room_id=room_id,
+            subarea_name=area,
+            purpose=purpose,
+            constraint=constraint,
+            signature_mechanic=signature_mechanic,
+            min_items=6,
+            max_items=9,
+        )
+        ok, _reason = validate_room_model(designed)
+        if ok:
+            room_items = designed.get("items")
+            role_map = build_role_map(room_items)
+            designed_desc = designed.get("room_concept")
+            labels = []
+            for it in room_items:
+                if not isinstance(it, dict):
+                    continue
+                lbl = _normalize_label(it.get("label", ""))
+                if lbl:
+                    labels.append(lbl)
+            labels = _dedup_preserve(labels)[:9]
+            objects = labels
 
-    # Extras (0–2) to reduce clutter
-    # extras = list(EXTRA_PROPS.get(theme, []))
-    # rng.shuffle(extras)
-    # objects += extras[: rng.randint(0, 2)]
+    if not objects or not room_items or not role_map:
+        # AI failed: minimal playable non-themed fallback
+        room_items = [
+            {"id": "exit", "label": "sealed exit hatch", "role_tags": ["exit"], "affordances": ["inspect", "open"]},
+            {"id": "note", "label": "torn scrap note", "role_tags": ["info_source"], "affordances": ["inspect", "read"]},
+            {"id": "container", "label": "buckled storage box", "role_tags": ["container"], "affordances": ["inspect", "open", "search"]},
+            {"id": "surface", "label": "scarred work surface", "role_tags": ["surface"], "affordances": ["inspect", "place"]},
+            {"id": "prop1", "label": "odd wall fixture", "role_tags": ["prop"], "affordances": ["inspect", "touch"]},
+            {"id": "prop2", "label": "loose floor panel", "role_tags": ["prop"], "affordances": ["inspect", "move"]},
+        ]
+        role_map = build_role_map(room_items)
+        objects = [it["label"] for it in room_items][:9]
+        designed_desc = "A strange room with mismatched details."
 
-    #use when removing extras temp
-    extras = []
-
-    # Note always present (keeps the "read/inspect note" affordance)
-    if "note" not in objects:
-        objects.append("note")
-
-    # Deduplicate while preserving order
-    seen = set()
-    objects = [o for o in objects if not (o in seen or seen.add(o))]
-
-    # Signature: choose an existing object (does NOT add an extra item)
-    non_door_objs = [o for o in objects if "door" not in o.lower()]
-    signature_obj = rng.choice(non_door_objs) if non_door_objs else "note"
+    exit_obj = _normalize_label(role_map["exit"]["label"])
+    info_obj = _normalize_label(role_map["info_source"]["label"])
+    container_obj = _normalize_label(role_map["container"]["label"])
+    surface_obj = _normalize_label(role_map["surface"]["label"])
 
     # Items catalog
     key_item = f"key_{room_id}"
@@ -167,98 +277,90 @@ def generate_room_spec(state, room_id: str) -> dict:
     puzzles_truth: dict[str, dict] = {}
     puzzles_view: dict[str, dict] = {}
 
-    # Cache puzzle: hide key in a chosen object
-    searchable = signature_obj if rng.random() < 0.5 else rng.choice(non_door_objs or ["note"])
+    # Cache puzzle: hide key in the container
     pid_cache = f"{room_id}__cache"
     puzzles_view[pid_cache] = {
-        "description": f"Something about the {searchable} seems worth checking closely.",
-        "hint_small": f"Try inspecting the {searchable}.",
-        "hint_strong": f"Search the {searchable} thoroughly; it might hide something.",
+        "description": f"Something about the {container_obj} seems worth checking closely.",
+        "hint_small": f"Try inspecting the {container_obj}.",
+        "hint_strong": f"Search the {container_obj} thoroughly; it might hide something.",
     }
     puzzles_truth[pid_cache] = {
         "type": "reveal_item_once",
         "reveal_item": key_item,
         "once_flag": f"found_{key_item}",
         "on_success_patch": {"flags": {f"found_{key_item}": True}},
-        "success_text": f"You find a small key tucked inside the {searchable}.",
-        "fail_text": "You find nothing else."
+        "requires_object": container_obj,
+        "success_text": f"You find {key_item} hidden inside.",
+        "fail_text": "You don't find anything new.",
     }
 
-    # Optional crowbar stash puzzle
+    # Optional crowbar stash
     if has_crowbar_here:
-        pid_tool = f"{room_id}__tool_cache"
-        stash_obj = rng.choice(non_door_objs or ["note"])
-        puzzles_view[pid_tool] = {
-            "description": f"A spot near the {stash_obj} looks disturbed—like something was stashed there.",
-            "hint_small": "Try searching for a tool.",
-            "hint_strong": "Look for something you could use as leverage.",
+        pid_crowbar = f"{room_id}__crowbar"
+        puzzles_view[pid_crowbar] = {
+            "description": f"A {tool_item} is tucked where you might miss it.",
+            "hint_small": "Inspect around carefully.",
+            "hint_strong": "Search the room thoroughly.",
         }
-        puzzles_truth[pid_tool] = {
+        puzzles_truth[pid_crowbar] = {
             "type": "reveal_item_once",
             "reveal_item": tool_item,
             "once_flag": f"found_{tool_item}",
             "on_success_patch": {"flags": {f"found_{tool_item}": True}},
-            "success_text": "You pull out a sturdy crowbar.",
-            "fail_text": "Nothing else seems hidden there."
+            "success_text": f"You pick up the {tool_item}.",
+            "fail_text": "Nothing else stands out.",
         }
 
-    # Door lock puzzle
-    pid_lock = f"{room_id}__door_lock"
+    # Exit lock: requires key
+    pid_lock = f"{room_id}__lock"
     puzzles_view[pid_lock] = {
-        "description": "The door has a stubborn lock.",
-        "hint_small": "A key might help.",
-        "hint_strong": "Find the key hidden somewhere in this room.",
+        "description": f"The {exit_obj} is locked.",
+        "hint_small": "You might need a key.",
+        "hint_strong": f"Find {key_item} and try unlocking it.",
     }
     puzzles_truth[pid_lock] = {
         "type": "requires_item",
         "requires_items": [key_item],
         "on_success_patch": {"flags": {f"unlocked_{room_id}": True}},
-        "success_text": "The key turns—*click*.",
-        "fail_text": "The lock won’t budge."
+        "success_text": "It clicks open.",
+        "fail_text": "Still locked.",
     }
 
-    # Riddle puzzle
+    # Riddle: on the info source
     pid_riddle = f"{room_id}__riddle"
     puzzles_view[pid_riddle] = {
-        "description": f"Faded writing: '{riddle_q}'",
-        "hint_small": "Answer the riddle aloud.",
-        "hint_strong": "Try a common answer; keep it short.",
+        "description": f"On the {info_obj}: '{riddle_q}'",
+        "hint_small": "Answer it plainly.",
+        "hint_strong": "Try a common short answer.",
     }
     puzzles_truth[pid_riddle] = {
         "type": "pattern_match",
         "answers": riddle_answers,
         "on_success_patch": {"flags": {f"riddle_{room_id}_solved": True}},
-        "success_text": "The air shifts, as if the room acknowledges your words.",
-        "fail_text": "Nothing changes."
+        "success_text": "That seems right.",
+        "fail_text": "That doesn't fit.",
     }
 
-    # Tool-required cipher puzzle (only if a station object exists)
-    station_obj = None
-    for candidate in ["desk", "writing desk", "console", "status terminal", "workbench", "steel table"]:
-        if candidate in objects:
-            station_obj = candidate
-            break
+    # Cipher tool puzzle on the surface
+    pid_cipher = f"{room_id}__cipher"
+    puzzles_view[pid_cipher] = {
+        "description": f"Marked on the {surface_obj}: '{cipher_text}'. It looks encoded.",
+        "hint_small": "It might be a simple shift.",
+        "hint_strong": "Try a Caesar shift.",
+    }
+    puzzles_truth[pid_cipher] = {
+        "type": "tool_required",
+        "tool": "caesar_decrypt",
+        "station_object": surface_obj,
+        "expects_plaintext": cipher_plain,
+        "ciphertext": cipher_text,
+        "shift": cipher_shift,
+        "on_success_patch": {"flags": {f"decoded_{room_id}": True}},
+        "success_text": "The message resolves into something meaningful.",
+        "fail_text": "It still looks like nonsense.",
+    }
 
-    object_to_tools: dict[str, list[str]] = {}
-    if station_obj:
-        pid_cipher = f"{room_id}__cipher"
-        puzzles_view[pid_cipher] = {
-            "description": f"Scratched near the {station_obj}: '{cipher_text}'. It looks encoded.",
-            "hint_small": "It might be a simple shift.",
-            "hint_strong": "Try a Caesar shift.",
-        }
-        puzzles_truth[pid_cipher] = {
-            "type": "tool_required",
-            "tool": "caesar_decrypt",
-            "station_object": station_obj,
-            "expects_plaintext": cipher_plain,
-            "ciphertext": cipher_text,
-            "shift": cipher_shift,
-            "on_success_patch": {"flags": {f"decoded_{room_id}": True}},
-            "success_text": "The message resolves into something meaningful.",
-            "fail_text": "It still looks like nonsense."
-        }
-        object_to_tools[station_obj] = ["caesar_decrypt"]
+    object_to_tools: dict[str, list[str]] = {surface_obj: ["caesar_decrypt"]}
 
     # Allowed patch keys
     allowed_flags = set()
@@ -272,12 +374,24 @@ def generate_room_spec(state, room_id: str) -> dict:
             allowed_items_awarded.add(p.get("award_item"))
     allowed_flags.discard("escaped")
 
-    desc = f"A {theme} {area} under {lighting}. You notice: {', '.join(objects)}."
+    setting = state.get("run_setting") or "an unknown setting"
+    base_desc = (
+        designed_desc.strip()
+        if isinstance(designed_desc, str) and designed_desc.strip()
+        else f"In {setting}, you enter {area}."
+    )
+    desc = f"{base_desc} You notice: {', '.join(objects)}."
+
+    exit_desc = None
+    if isinstance(state.get("story"), dict):
+        exit_desc = ((state["story"].get("exit") or {}).get("description"))
+    if not exit_desc:
+        exit_desc = "Cold air and open sky. You're out."
 
     game_view = {
         "rooms": {
             room_id: {"description": desc, "objects": objects},
-            state["exit_room"]: {"description": "Cold air and open sky. You're out.", "objects": []},
+            state["exit_room"]: {"description": exit_desc, "objects": []},
         },
         "puzzles": puzzles_view,
         "items": list(state["items_catalog"]),
@@ -292,7 +406,16 @@ def generate_room_spec(state, room_id: str) -> dict:
             "flags_can_set": sorted(list(allowed_flags)),
             "items_can_award": sorted([x for x in allowed_items_awarded if x]),
         },
-        "meta": {"area": area, "signature_object": signature_obj},
+        "meta": {
+            "area": area,
+            "role_labels": {
+                "exit": exit_obj,
+                "info_source": info_obj,
+                "container": container_obj,
+                "surface": surface_obj,
+            },
+            "room_items": room_items,
+        },
     }
 
 
@@ -326,3 +449,20 @@ def build_room_scoped_payload(state):
         "exits": state["graph"].get(room_id, []),
     }
     return spec, scoped_game_view, puzzles_truth
+
+
+
+def pregenerate_all_rooms(state, room_count: int):
+    """
+    Generate and cache every playable room up front so the run is coherent
+    before the player starts moving around.
+    """
+    ensure_run_graph(state, length=room_count)
+
+    generated = []
+    for i in range(room_count):
+        room_id = f"room_{i}"
+        spec = get_room_spec(state, room_id)
+        generated.append((room_id, spec))
+
+    return generated

@@ -1,18 +1,19 @@
 from escape_room.util import default_state, apply_patch, log_turn
-from escape_room.procgen import THEMES, ensure_run_graph, set_run_theme_once, get_room_spec, build_room_scoped_payload
+from escape_room.procgen import ensure_run_graph, init_story_once, get_room_spec, build_room_scoped_payload, pregenerate_all_rooms
 from escape_room.engine import (
     engine_try_unlock_door, try_move, detect_inspect_object,
     validate_patch, award_item_to_state,
     tool_stations_in_current_room, build_tool_candidates_from_stations,
     retrieve_top_k_tool_candidates, station_allows_tool,
-    apply_autofill_for_known_tool_puzzles, run_tool
+    apply_autofill_for_known_tool_puzzles, run_tool, try_move_from_intent
 )
-from escape_room.llm_api import call_judge, call_narrator, call_tool_selector
+from escape_room.llm_api import call_judge, call_narrator, call_tool_selector, call_intent_parser
 
-from escape_room.procgen import ensure_run_graph, set_run_theme_once, get_room_spec, build_room_scoped_payload
-from escape_room.util import default_state
 from escape_room.engine import DEV_MODE, dev_parse_command, dev_handle_command
 import time
+from escape_room.intent import interpret_intent
+
+
 
 def end_if_escaped(state):
     if state.get("flags", {}).get("escaped") is True:
@@ -29,14 +30,22 @@ def show_current_room(state):
 
 def main():
     state = default_state()
-    set_run_theme_once(state)
-    ensure_run_graph(state, length=3)
+    ROOM_COUNT = 3
 
-    get_room_spec(state, state["room"])
-    theme_name, _, _ = THEMES[state["theme_id"]]
+    init_story_once(state, room_count=ROOM_COUNT)
+    ensure_run_graph(state, length=ROOM_COUNT)
 
-    print("=== PROCEDURAL ESCAPE ROOM (One Theme Per Run) ===")
-    print(f"(Run theme: {theme_name})")
+    # Pre-generate all rooms before the run starts
+    pregenerate_all_rooms(state, room_count=ROOM_COUNT)
+
+    print("=== STORY + ROOMS (Story-designed escape room) ===")
+    print(f"(Run setting: {state.get('run_setting')})")
+    if state.get("run_title"):
+        print(f"Title: {state['run_title']}")
+    if state.get("run_premise"):
+        print(f"Premise: {state['run_premise']}")
+    if state.get("run_goal"):
+        print(f"Goal: {state['run_goal']}")
     print("Type 'quit' to exit.\n")
 
     spec, scoped_view, scoped_truth = build_room_scoped_payload(state)
@@ -44,10 +53,11 @@ def main():
 
     while True:
         user_text = input("\nYou: ").strip()
+
         if user_text.lower() in {"quit", "exit"}:
             break
 
-                # DEV MODE: handle commands like :goto 2
+        # DEV MODE: handle commands like :goto 2 before intent parsing
         if DEV_MODE:
             parsed = dev_parse_command(user_text)
             if parsed:
@@ -56,19 +66,49 @@ def main():
                     parsed,
                     get_room_spec_fn=get_room_spec,
                     ensure_graph_fn=ensure_run_graph,
-                    graph_len=4,   # keep in sync with your run length
+                    graph_len=ROOM_COUNT,
                 )
                 if handled:
                     print("\n[DEV]", msg)
 
-                    # After teleport, show the room description (if not outside)
                     if state["room"] != state["exit_room"]:
                         spec, scoped_view, scoped_truth = build_room_scoped_payload(state)
                         print("\n" + scoped_view["room"]["description"])
                     else:
                         print("\nCold air and open sky. You're out.")
+
                     end_if_escaped(state)
                     continue
+
+        # Build scope before intent parsing
+        spec, scoped_view, scoped_truth = build_room_scoped_payload(state)
+
+        # LLM intent parser
+        intent_json = call_intent_parser(state, scoped_view, user_text)
+        action = interpret_intent(intent_json)
+
+        # Convert intent -> normalized command for the engine
+        if action["type"] == "move":
+            if action["direction"] == "forward":
+                user_text = "go forward"
+            elif action["direction"] == "back":
+                user_text = "go back"
+
+        elif action["type"] == "inspect":
+            obj = action.get("object")
+            if obj:
+                user_text = f"inspect {obj}"
+
+        elif action["type"] == "interact":
+            obj = action.get("object")
+            if obj:
+                user_text = f"interact with {obj}"
+
+        elif action["type"] == "use":
+            item = action.get("item")
+            target = action.get("target")
+            if item and target:
+                user_text = f"use {item} on {target}"
 
         state["turn"] += 1
         spec, scoped_view, scoped_truth = build_room_scoped_payload(state)
@@ -99,7 +139,7 @@ def main():
                 "turn": state["turn"],
                 "player_input": user_text,
                 "room": state["room"],
-                "theme": theme_name,
+                "setting": state.get("run_setting"),
                 "judge": {k: judge.get(k) for k in ["verdict", "gm_result_text", "state_update", "award_item", "needs_tool"]},
                 "narrator": {"narration": narr.get("narration")},
                 "state": {"seed": state["seed"], "room": state["room"], "inventory": state["inventory"], "flags": state["flags"]},
@@ -112,12 +152,19 @@ def main():
             continue
 
         # 1) Engine: movement
-        moved, move_text = try_move(state, user_text)
-        end_if_escaped(state)
+        moved, move_text, to_room = try_move_from_intent(state, action)
 
         if moved is True:
-            if state["room"] != state["exit_room"]:
-                get_room_spec(state, state["room"])
+            from_room = state["room"]
+            state["room"] = to_room
+
+            if to_room == state["exit_room"]:
+                state["flags"]["escaped"] = True
+                print(f"\nGame: {move_text}")
+                print(f"\nResult: {move_text}")
+                print("\n🎉 You escape!")
+                break
+
             time.sleep(1)
             show_current_room(state)
             spec, scoped_view, scoped_truth = build_room_scoped_payload(state)
@@ -126,7 +173,7 @@ def main():
                 "gm_result_text": move_text,
                 "state_update": {},
                 "award_item": None,
-                "reason_private": "Engine movement applied.",
+                "reason_private": f"Engine movement applied from {from_room} to {to_room}.",
                 "needs_tool": False
             }
             narr = call_narrator(state, scoped_view, user_text, judge, engine_event_text=move_text)
@@ -154,7 +201,13 @@ def main():
                     "reason_private": "Engine ambient inspect.",
                     "needs_tool": False
                 }
-                narr = call_narrator(state, scoped_view, user_text, judge, engine_event_text=f"Player inspects: {inspected_obj}")
+                narr = call_narrator(
+                    state,
+                    scoped_view,
+                    user_text,
+                    judge,
+                    engine_event_text=f"Player inspects: {inspected_obj}"
+                )
 
             else:
                 # 3) LLM judge
@@ -241,7 +294,7 @@ def main():
             "turn": state["turn"],
             "player_input": user_text,
             "room": state["room"],
-            "theme": theme_name,
+            "setting": state.get("run_setting"),
             "judge": {
                 "verdict": judge.get("verdict"),
                 "gm_result_text": judge.get("gm_result_text"),
@@ -250,7 +303,12 @@ def main():
                 "needs_tool": judge.get("needs_tool"),
             },
             "narrator": {"narration": narr.get("narration")},
-            "state": {"seed": state["seed"], "room": state["room"], "inventory": state["inventory"], "flags": state["flags"]},
+            "state": {
+                "seed": state["seed"],
+                "room": state["room"],
+                "inventory": state["inventory"],
+                "flags": state["flags"]
+            },
         })
 
         if narr.get("narration"):

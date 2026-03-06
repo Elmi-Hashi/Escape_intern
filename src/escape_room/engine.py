@@ -52,7 +52,8 @@ def _wordish(text: str) -> str:
 
 def engine_try_unlock_door(state, room_id: str, user_text: str):
     t = _wordish(user_text)
-    if "door" not in t:
+    # Allow different kinds of exits (not just literal "door")
+    if not any(w in t for w in ["door", "exit", "hatch", "gate"]):
         return None
     if not any(w in t for w in ["unlock", "open", "use", "key", "turn"]):
         return None
@@ -60,8 +61,8 @@ def engine_try_unlock_door(state, room_id: str, user_text: str):
     needed = f"key_{room_id}"
     if needed in state["inventory"]:
         state["flags"][f"unlocked_{room_id}"] = True
-        return True, "The key turns—*click*. The door is now unlocked."
-    return False, "You tug at the door, but you don’t have the right key yet."
+        return True, "The key turns—*click*. The way out is now unlocked."
+    return False, "You try the exit, but you don’t have the right key yet."
 
 
 # ---------- movement (engine-owned) ----------
@@ -83,46 +84,43 @@ def try_move(state, user_text: str):
     room = state["room"]
     edges = state["graph"].get(room, [])
     if not edges:
-        return None, None
+        return None, None, None
 
     if not wants_room_exit(user_text):
-        return None, None
+        return None, None, None
 
     going_back = wants_go_back(user_text)
 
-    # pick edge: back if requested and available; otherwise forward
     edge = None
     if going_back:
         for e in edges:
             if e.get("direction") == "back":
                 edge = e
                 break
-        if edge is None:
-            return False, "You can’t go back from here."
+        if edge is None and edges:
+            edge = edges[0]
     else:
         for e in edges:
-            if e.get("direction") == "forward":
+            if e.get("direction") != "back":
                 edge = e
                 break
-        if edge is None:
-            return False, "There’s nowhere forward to go from here."
+        if edge is None and edges:
+            edge = edges[0]
 
-    # enforce requirements for chosen edge
     req = edge.get("requires_flags") or {}
     for k, v in req.items():
         if state["flags"].get(k) != v:
-            return False, "You try the door, but it’s still blocked."
+            return False, "You try the exit, but it’s still blocked.", None
 
-    state["room"] = edge["to"]
+    to_room = edge["to"]
 
-    if state["room"] == state["exit_room"]:
-        state["flags"]["escaped"] = True
-        return True, "You push through the door and feel open air—freedom."
+    if to_room == state["exit_room"]:
+        return True, "You push through and feel open air—freedom.", to_room
 
     if edge.get("direction") == "back":
-        return True, "You retrace your steps back into the previous room."
+        return True, "You retrace your steps back into the previous room.", to_room
 
-    return True, "You pass through the door into the next room."
+    return True, "You pass through into the next room.", to_room
 
 
 # ---------- ambient inspect (engine-owned) ----------
@@ -137,10 +135,29 @@ def detect_inspect_object(spec, user_text: str) -> str | None:
 
     room_id = spec["room_id"]
     objs = spec["game_view"]["rooms"][room_id]["objects"]
+
+    # 1) exact phrase match first (your current behavior)
     objs_sorted = sorted(objs, key=lambda s: len(s), reverse=True)
     for o in objs_sorted:
         if _wordish(o) in t:
             return o
+
+    # 2) fallback: keyword overlap (so "note" matches "torn scrap note")
+    stop = {"the","a","an","to","of","and","in","on","at","with","from","my","your"}
+    best = None
+    best_score = 0
+    for o in objs:
+        ow = set(_wordish(o).split()) - stop
+        if not ow:
+            continue
+        overlap = len((words - stop) & ow)
+        if overlap > best_score:
+            best_score = overlap
+            best = o
+
+    # require at least 1 overlapping keyword
+    if best_score >= 1:
+        return best
     return None
 
 
@@ -308,7 +325,7 @@ def dev_handle_command(state, arg_cmd, get_room_spec_fn, ensure_graph_fn, graph_
 
         state["room"] = target
 
-    # trigger win if outside
+        # trigger win if outside
         if target == state["exit_room"]:
             state["flags"]["escaped"] = True
             return True, "Teleported outside. You escape!"
@@ -338,3 +355,46 @@ def dev_handle_command(state, arg_cmd, get_room_spec_fn, ensure_graph_fn, graph_
         return True, f"Room={state['room']}\nInventory={inv}\nTrue flags={tf}"
 
     return True, f"Unknown dev command: :{cmd} (try :help)"
+
+
+
+def try_move_from_intent(state, intent_obj):
+    room = state["room"]
+    edges = state["graph"].get(room, [])
+    if not edges:
+        return None, None, None
+
+    if not intent_obj or intent_obj.get("type") != "move":
+        return None, None, None
+
+    direction = (intent_obj.get("direction") or "").strip().lower()
+    chosen = None
+
+    if direction in {"back", "previous", "return"}:
+        for e in edges:
+            if e.get("direction") == "back":
+                chosen = e
+                break
+    elif direction in {"forward", "next", "ahead", "out", "exit"}:
+        for e in edges:
+            if e.get("direction") != "back":
+                chosen = e
+                break
+
+    if chosen is None and edges:
+        chosen = edges[0]
+
+    req = chosen.get("requires_flags") or {}
+    for k, v in req.items():
+        if state["flags"].get(k) != v:
+            return False, "You try the exit, but it’s still blocked.", None
+
+    to_room = chosen["to"]
+
+    if to_room == state["exit_room"]:
+        return True, "You push through and feel open air—freedom.", to_room
+
+    if chosen.get("direction") == "back":
+        return True, "You retrace your steps back into the previous room.", to_room
+
+    return True, "You pass through into the next room.", to_room
