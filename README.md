@@ -128,4 +128,4 @@ narration
 
 This log helps with debugging and replaying runs.
 
-If you'd like, I can also give you an even tighter (~120 line) README that looks more like a professional open-source project.
+
