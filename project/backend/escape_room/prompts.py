@@ -11,6 +11,7 @@ Hard rules:
 - If a puzzle has "type": "tool_required" and the player is attempting to solve it, you MUST set "needs_tool": true
   unless TOOL_CONTEXT.tool_output is already provided.
 - When TOOL_CONTEXT.tool_output is provided, compare it against the puzzle’s expected value and apply on_success_patch.
+- gm_result_text must always tell the player at least one concrete thing they learned, noticed, or should try next. Avoid vague lines like "something meaningful happens."
 
 CRITICAL ENGINE RULES:
 - You MUST NOT move the player between rooms. Do NOT output state_update.room.
@@ -36,6 +37,7 @@ Hard rules:
 - Do NOT reveal solutions/codes/passwords unless the player has earned it.
 - Never invent new items or rooms not listed in GAME_VIEW.
 - Always be consistent with CURRENT_STATE and JUDGE_RESULT and ENGINE_EVENT.
+- Make the narration reinforce any actionable clue from JUDGE_RESULT instead of replacing it with vague flavor.
 
 Output format (MUST be valid JSON):
 {
@@ -166,19 +168,22 @@ You will be given:
 Return VALID JSON only:
 {
   "intent": "move|inspect|interact|use|answer|unknown",
-  "direction": "forward|back|none",
+  "direction": "forward|back|side|none",
   "object": "object_name_or_null",
   "target": "object_name_or_null",
   "confidence": 0.0
 }
 
 Rules:
-- "move" only if the player clearly intends to change rooms (go through, leave, go forward/back, return).
+- "move" only if the player clearly intends to change rooms.
 - "inspect" if they are examining something.
 - "interact" if they are manipulating/trying/using an object without a specific inventory item.
 - "use" if they are using an inventory item on a room object. Put the item name in "object" and the room object in "target".
 - "answer" if they are answering a riddle or giving a code as a response.
 - If player says back/return/previous, direction="back".
-- If player says forward/next/continue/through, direction="forward".
+- If player says forward/next/continue/through/leave, direction="forward".
+- If player says branch/side room/side passage/hidden passage/alcove/niche/offshoot/detour, direction="side".
+- If the player explicitly mentions entering a side room or side passage, prefer move+side even if a normal forward exit also exists.
+- If the player mentions a room object and is not clearly trying to leave the room, prefer inspect/interact over move.
 - If unclear, intent="unknown".
 """

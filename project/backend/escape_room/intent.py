@@ -15,7 +15,11 @@ def interpret_intent(intent_json):
     intent = intent_json.get("intent")
 
     if intent == "move":
-        return {"type": "move", "direction": intent_json.get("direction", "none")}
+        return {
+            "type": "move",
+            "direction": intent_json.get("direction", "none"),
+            "object": _norm(intent_json.get("object")) or _norm(intent_json.get("target")),
+        }
 
     if intent == "inspect":
         return {"type": "inspect", "object": _norm(intent_json.get("object"))}

@@ -81,4 +81,6 @@ def default_state(seed: int | None = None):
         "run_premise": None,
         "run_goal": None,
         "visited_rooms": set(),
+        "branch_parents": [],   # main rooms that have optional side branches
+        "branch_locks": {},     # next_room_id -> required branch item
     }

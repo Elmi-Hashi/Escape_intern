@@ -29,6 +29,7 @@ def show_current_room(state):
 
 
 def main():
+    
     state = default_state()
     ROOM_COUNT = 3
 

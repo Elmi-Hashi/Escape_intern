@@ -48,6 +48,101 @@ def _wordish(text: str) -> str:
     return re.sub(r"[^a-z0-9\s_-]+", " ", text.lower()).strip()
 
 
+def _room_objects(spec) -> list[str]:
+    return list((spec.get("game_view") or {}).get("rooms", {}).get(spec.get("room_id"), {}).get("objects", []))
+
+
+def _match_room_object(spec, text: str) -> str | None:
+    t = _wordish(text)
+    objs = sorted(_room_objects(spec), key=lambda s: len(s), reverse=True)
+    for o in objs:
+        if _wordish(o) in t:
+            return o
+    words = set(t.split())
+    stop = {"the", "a", "an", "to", "of", "and", "in", "on", "at", "with", "from", "my", "your"}
+    best = None
+    best_score = 0
+    for o in objs:
+        ow = set(_wordish(o).split()) - stop
+        score = len((words - stop) & ow)
+        if score > best_score:
+            best = o
+            best_score = score
+    return best if best_score >= 1 else None
+
+
+def build_inspect_feedback(state, spec, obj: str) -> str:
+    meta = spec.get("meta") or {}
+    roles = meta.get("role_labels") or {}
+    guide = meta.get("guidance") or {}
+    room_id = spec.get("room_id")
+
+    if obj == roles.get("branch_entrance"):
+        return (
+            guide.get("branch_entrance_lead")
+            or f"The {obj} is a real route, not decoration. You can enter it directly by typing things like "
+               f"'go to the side room', 'enter the side passage', or 'take the branch passage'."
+        )
+
+    if obj == roles.get("surface"):
+        cipher = spec.get("puzzles_truth", {}).get(f"{room_id}__cipher", {})
+        cipher_text = cipher.get("ciphertext")
+        if state["flags"].get(f"decoded_{room_id}"):
+            return cipher.get("success_text") or guide.get("surface_lead") or f"The {obj} already gave up its message."
+        return (
+            f"On the {obj} you can make out an encoded line: '{cipher_text}'. It looks deliberate, not decorative. "
+            f"Decoding it should tell you what to do next."
+        )
+
+    if obj == roles.get("info_source"):
+        if state["flags"].get(f"riddle_{room_id}_solved"):
+            solved = spec.get("puzzles_truth", {}).get(f"{room_id}__riddle", {})
+            return solved.get("success_text") or guide.get("info_lead") or f"The {obj} has already pointed you in the right direction."
+        return f"The {obj} presents a riddle. Solving it should sharpen your sense of what in this room matters most."
+
+    if obj == roles.get("container"):
+        found_here = [
+            k for k, v in state["flags"].items()
+            if v and k.startswith("found_")
+        ]
+        if found_here:
+            return f"The {obj} has already been searched and yielded something important."
+        if not state["flags"].get(f"mechanism_{room_id}_solved"):
+            mech = roles.get("mechanic")
+            if mech:
+                return f"The {obj} looks promising, but some hidden catch still seems active. Something about the {mech} may have to change first."
+        return guide.get("container_lead") or f"The {obj} looks like the best place to search for a useful item."
+
+    if obj == roles.get("mechanic"):
+        if not state["flags"].get(f"decoded_{room_id}"):
+            return f"The {obj} feels important, but without decoding the writing on the {roles.get('surface')} you are mostly guessing."
+        if state["flags"].get(f"mechanism_{room_id}_solved"):
+            return f"The {obj} has already been set correctly. Whatever it controlled should now affect the {roles.get('container')}."
+        return f"The {obj} now feels like the room's centerpiece. The decoded message likely tells you exactly how to handle it."
+
+    if obj == roles.get("exit"):
+        exits = state.get("graph", {}).get(room_id, [])
+        forward = next((e for e in exits if e.get("direction") == "forward"), None)
+        if state["flags"].get(f"unlocked_{room_id}"):
+            if forward and (forward.get("requires_items") or []):
+                needed = ", ".join(forward.get("requires_items") or [])
+                if any(it not in state["inventory"] for it in (forward.get("requires_items") or [])):
+                    side_obj = roles.get("branch_entrance")
+                    if side_obj:
+                        return (
+                            f"The {obj} itself is unlocked, but the route beyond still lacks {needed}. "
+                            f"The missing piece is likely through the {side_obj}."
+                        )
+                    return f"The {obj} is unlocked, but the path beyond still lacks {needed}. That missing piece likely comes from a side room."
+            return f"The {obj} is unlocked. You should be able to head onward from here."
+        return guide.get("exit_lead") or f"The {obj} is clearly the way onward, but it will not open yet."
+
+    return (
+        f"Looking over the {obj} helps a little, but the strongest leads still point to the "
+        f"{roles.get('surface')} and {roles.get('container')}."
+    )
+
+
 # ---------- door unlock (engine-owned) ----------
 
 def engine_try_unlock_door(state, room_id: str, user_text: str):
@@ -71,13 +166,56 @@ def wants_room_exit(text: str) -> bool:
     t = _wordish(text)
     return any(kw in t for kw in [
         "door", "exit", "leave", "go through", "through the door", "get out", "out of here",
-        "enter", "step through", "walk through"
+        "enter", "step through", "walk through", "branch", "side room", "side passage"
     ])
 
 def wants_go_back(text: str) -> bool:
     t = _wordish(text)
+    strong = ["go back", "head back", "turn back", "return to previous room", "return to the previous room"]
+    if any(kw in t for kw in strong):
+        return True
+    return t in {"back", "return", "previous", "prev"}
+
+def wants_side_room(text: str) -> bool:
+    t = _wordish(text)
     return any(kw in t for kw in [
-        "go back", "back", "previous", "prev", "return", "head back", "turn back"
+        "branch", "side room", "side passage", "side door", "detour", "optional room"
+    ])
+
+def _edge_requirements_met(state, edge):
+    req = edge.get("requires_flags") or {}
+    for k, v in req.items():
+        if state["flags"].get(k) != v:
+            return False, "You try the exit, but it’s still blocked."
+
+    req_items = edge.get("requires_items") or []
+    missing = [it for it in req_items if it not in state["inventory"]]
+    if missing:
+        missing_txt = ", ".join(missing)
+        return False, f"This route is still missing {missing_txt}. You likely need to recover it from a branch or from a clue you have not acted on yet."
+
+    return True, None
+
+def _side_text_hint(text: str) -> bool:
+    t = _wordish(text)
+    return any(kw in t for kw in [
+        "branch", "side room", "side passage", "hidden passage",
+        "passage on the side", "alcove", "niche", "offshoot", "detour"
+    ])
+
+
+def _forward_text_hint(text: str) -> bool:
+    t = _wordish(text)
+    return any(kw in t for kw in [
+        "forward", "next room", "continue", "ahead", "through the door",
+        "go through", "leave the room", "exit", "go onward"
+    ])
+
+
+def _back_text_hint(text: str) -> bool:
+    t = _wordish(text)
+    return any(kw in t for kw in [
+        "go back", "back", "return", "previous room", "head back", "turn back"
     ])
 
 def try_move(state, user_text: str):
@@ -90,9 +228,17 @@ def try_move(state, user_text: str):
         return None, None, None
 
     going_back = wants_go_back(user_text)
+    going_side = wants_side_room(user_text)
 
     edge = None
-    if going_back:
+    if going_side:
+        for e in edges:
+            if e.get("direction") == "side":
+                edge = e
+                break
+        if edge is None:
+            return False, "There doesn’t seem to be a side passage to take here.", None
+    elif going_back:
         for e in edges:
             if e.get("direction") == "back":
                 edge = e
@@ -107,10 +253,9 @@ def try_move(state, user_text: str):
         if edge is None and edges:
             edge = edges[0]
 
-    req = edge.get("requires_flags") or {}
-    for k, v in req.items():
-        if state["flags"].get(k) != v:
-            return False, "You try the exit, but it’s still blocked.", None
+    ok, fail_msg = _edge_requirements_met(state, edge)
+    if not ok:
+        return False, fail_msg, None
 
     to_room = edge["to"]
 
@@ -119,6 +264,8 @@ def try_move(state, user_text: str):
 
     if edge.get("direction") == "back":
         return True, "You retrace your steps back into the previous room.", to_room
+    if edge.get("direction") == "side":
+        return True, "You slip into a side room branching off from here.", to_room
 
     return True, "You pass through into the next room.", to_room
 
@@ -340,7 +487,13 @@ def dev_handle_command(state, arg_cmd, get_room_spec_fn, ensure_graph_fn, graph_
         lines = [f"You are in {room}. Exits:"]
         for e in exits:
             req = e.get("requires_flags") or {}
-            req_txt = "" if not req else f" requires {req}"
+            req_items = e.get("requires_items") or []
+            req_parts = []
+            if req:
+                req_parts.append(f"flags={req}")
+            if req_items:
+                req_parts.append(f"items={req_items}")
+            req_txt = "" if not req_parts else f" requires {'; '.join(req_parts)}"
             lines.append(f"- {e.get('direction','?')} -> {e['to']}{req_txt}")
         return True, "\n".join(lines)
 
@@ -368,26 +521,53 @@ def try_move_from_intent(state, intent_obj):
         return None, None, None
 
     direction = (intent_obj.get("direction") or "").strip().lower()
+    move_obj = _wordish(intent_obj.get("object") or "")
+
     chosen = None
 
-    if direction in {"back", "previous", "return"}:
+    # Robust side-route detection:
+    # if the parser explicitly says side, or the move target text clearly refers
+    # to the side route, prefer the side edge.
+    if direction == "side" or any(kw in move_obj for kw in [
+        "branch", "side room", "side passage", "hidden passage", "alcove", "niche", "offshoot", "detour"
+    ]):
+        for e in edges:
+            if e.get("direction") == "side":
+                chosen = e
+                break
+        if chosen is None:
+            return False, "There doesn’t seem to be a side passage to take here.", None
+
+    elif direction in {"back", "previous", "return"}:
         for e in edges:
             if e.get("direction") == "back":
                 chosen = e
                 break
+
     elif direction in {"forward", "next", "ahead", "out", "exit"}:
         for e in edges:
-            if e.get("direction") != "back":
+            if e.get("direction") == "forward":
                 chosen = e
                 break
 
     if chosen is None and edges:
-        chosen = edges[0]
+        # safer fallback: prefer forward over back, but only if no side intent survived parsing
+        for e in edges:
+            if e.get("direction") == "forward":
+                chosen = e
+                break
+        if chosen is None:
+            chosen = edges[0]
 
-    req = chosen.get("requires_flags") or {}
-    for k, v in req.items():
-        if state["flags"].get(k) != v:
-            return False, "You try the exit, but it’s still blocked.", None
+    ok, fail_msg = _edge_requirements_met(state, chosen)
+    if not ok:
+        if chosen.get("direction") == "forward":
+            side_edge = next((e for e in edges if e.get("direction") == "side"), None)
+            if side_edge is not None and side_edge.get("requires_flags", {}) == {} or state["flags"].get(f"unlocked_{room}", False):
+                return False, (
+                    fail_msg + " There is also a side passage here you can enter directly."
+                ), None
+        return False, fail_msg, None
 
     to_room = chosen["to"]
 
@@ -396,5 +576,8 @@ def try_move_from_intent(state, intent_obj):
 
     if chosen.get("direction") == "back":
         return True, "You retrace your steps back into the previous room.", to_room
+
+    if chosen.get("direction") == "side":
+        return True, "You enter the side passage and step into a branch room.", to_room
 
     return True, "You pass through into the next room.", to_room
