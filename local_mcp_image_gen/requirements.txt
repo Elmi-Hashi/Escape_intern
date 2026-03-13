@@ -1,0 +1,19 @@
+# ═══════════════════════════════════════════════
+# MCP Framework (official Anthropic SDK)
+# This includes mcp.server.fastmcp built in.
+# Do NOT also install the separate "fastmcp" package — they conflict.
+# ═══════════════════════════════════════════════
+mcp>=1.20.0,<2.0.0
+
+# ═══════════════════════════════════════════════
+# FastAPI Backend + HTTP transport
+# ═══════════════════════════════════════════════
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+httpx>=0.25.0
+
+# ═══════════════════════════════════════════════
+# Data Validation (pulled in by mcp, but pin explicitly)
+# ═══════════════════════════════════════════════
+pydantic>=2.5.0
+

@@ -1,0 +1,5 @@
+Scene illustration for an escape room.
+Setting: A small stone cell. A bed, a desk, a locked door, and a loose brick.
+Must include these objects clearly: bed, desk, door, loose brick, note.
+Style: moody, cinematic lighting, high detail, realistic.
+IMPORTANT: no readable text, no letters, no numbers, no signage.

@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+openai
+sentence-transformers
+duckduckgo-search
+mcp>=1.20.0,<2.0.0
+httpx>=0.25.0

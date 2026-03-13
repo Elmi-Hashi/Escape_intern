@@ -1,0 +1,28 @@
+@import url('https://fonts.googleapis.com/css2?family=UnifrakturMaguntia&family=IM+Fell+English:ital@0;1&display=swap');
+
+@import "tailwindcss";
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: #000000;
+  color: #d4b896;
+  font-family: 'IM Fell English', Georgia, serif;
+  min-height: 100vh;
+}
+
+/* Scrollbar styling for the dark theme */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #1a1209;
+}
+::-webkit-scrollbar-thumb {
+  background: #5a3e20;
+  border-radius: 3px;
+}
