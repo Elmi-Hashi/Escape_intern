@@ -31,7 +31,7 @@ A1111 manages its **own internal Python 3.10 virtual environment** when first la
 
 ### 4. Tailscale
 
-This machine must be enrolled in the project Tailscale tailnet. The MCP server binds to `0.0.0.0:8000`, but port 8000 is only reachable by other Tailscale-enrolled devices — not from the public internet.
+This machine must be joined to the same Tailscale network as the game backend. The MCP server binds to `0.0.0.0:8000`, but port 8000 is only reachable by other Tailscale-enrolled devices — not from the public internet.
 
 - Install: https://tailscale.com/download
 - After install: `tailscale up` and authenticate with your account.
@@ -164,7 +164,9 @@ Per-call overrides for `steps`, `cfg_scale`, `sampler_name`, `seed`, and `model_
     → served to frontend via GET /room-image and /item-image endpoints
 ```
 
-**Security note:** A1111 WebUI is bound to `127.0.0.1` only and is never reachable from the network. Only the MCP server at port 8000 is accessible, and only to Tailscale-enrolled devices. No public firewall rules or port forwarding are needed.
+---
+
+> For the Tailscale setup rationale, overall architecture, and security details see the [project overview README](../README.md).
 
 ---
 
@@ -215,8 +217,8 @@ local_mcp_image_gen/
 ├── image_gen_server.py   # FastMCP server — registers tools, builds prompts, routes to provider
 ├── mcp_client.py         # Standalone MCP client (mirrors game backend's image_client.py)
 ├── requirements.txt      # Python dependencies for this module's venv
-├── providers/
-│   ├── __init__.py
-│   ├── a1111_webui.py    # POSTs to A1111 /sdapi/v1/txt2img, returns base64 PNG dict
-│   └── mock_provider.py  # Generates SVG placeholder (no GPU required)
+└── providers/
+    ├── __init__.py
+    ├── a1111_webui.py    # POSTs to A1111 /sdapi/v1/txt2img, returns base64 PNG dict
+    └── mock_provider.py  # Generates SVG placeholder (no GPU required)
 ```
